@@ -35,6 +35,12 @@ func RefillRule(ctx context.Context) (int64, bool) {
 func WithPool(ctx context.Context, pool Pool) context.Context {
 	return context.WithValue(ctx, poolKey{}, pool)
 }
+
+// PoolFilter returns an empty string for legacy requests covering both pools.
+func PoolFilter(ctx context.Context) string {
+	pool, _ := ctx.Value(poolKey{}).(Pool)
+	return string(pool)
+}
 func SelectedPool(ctx context.Context) Pool {
 	if p, ok := ctx.Value(poolKey{}).(Pool); ok && p == Backup {
 		return Backup
