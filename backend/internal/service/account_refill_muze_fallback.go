@@ -84,7 +84,7 @@ func refillMuzeFailures(state *accountRefillState) []AccountRefillJob {
 	}
 	var failures []AccountRefillJob
 	for _, j := range state.Jobs {
-		if refillPrimaryAutomaticJob(state, j) && j.MuzeFallbackJobID == "" && j.AccountID == 0 &&
+		if refillPrimaryAutomaticJob(state, j) && j.MuzeFallbackJobID == "" && j.AccountID == 0 && j.TimeoutIgnoredAt == nil &&
 			confirmedRefillFailure(j) &&
 			j.FinishedAt != nil && j.FinishedAt.After(cutoff) {
 			failures = append(failures, j)
@@ -105,7 +105,7 @@ func refillFailuresFor(failures []AccountRefillJob, provider string) []AccountRe
 }
 
 func refillMuzeStalled(state *accountRefillState, j AccountRefillJob, now time.Time) bool {
-	return j.Provider != refillProvider558669 && state.Config.MuzeFallback != nil && refillPrimaryAutomaticJob(state, j) && j.MuzeFallbackJobID == "" &&
+	return j.Provider != refillProvider558669 && j.SchedulingReleasedAt == nil && state.Config.MuzeFallback != nil && refillPrimaryAutomaticJob(state, j) && j.MuzeFallbackJobID == "" &&
 		j.pending() && !j.awaitingStudioReceipt() && j.AccountID == 0 && !j.CreatedAt.IsZero() &&
 		!now.Before(j.CreatedAt.Add(time.Duration(state.Config.MuzeFallback.TimeoutMinutes)*time.Minute))
 }
@@ -143,7 +143,7 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	}
 	// A backup with an unknown result must be reconciled, never multiplied.
 	for _, j := range state.Jobs {
-		if j.isBackup() && j.pending() {
+		if j.isBackup() && j.pending() && !refillJobTimedOut(c, j, now) {
 			return false, nil
 		}
 	}

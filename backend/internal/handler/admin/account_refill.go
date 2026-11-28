@@ -295,6 +295,27 @@ func (h *AccountHandler) DismissAccountRefill(c *gin.Context) {
 	h.GetAccountRefill(c)
 }
 
+func (h *AccountHandler) ReleaseAccountRefillScheduling(c *gin.Context) {
+	svc, ok := h.refillForRequest(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		ConfirmContinue bool `json:"confirm_continue"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if c.ShouldBindJSON(&req) != nil || !req.ConfirmContinue {
+		response.BadRequest(c, "请确认原订单仍可能交付并计费，解除阻塞后允许按规则继续补号")
+		return
+	}
+	middleware.SetAuditAction(c, "admin.accounts.refill.release_scheduling")
+	if err := svc.ReleaseScheduling(c.Request.Context(), c.Param("job_id")); err != nil {
+		refillResponseError(c, err)
+		return
+	}
+	h.GetAccountRefill(c)
+}
+
 func (h *AccountHandler) GetMuzeRefillCatalog(c *gin.Context) {
 	svc, ok := h.refillForRequest(c)
 	if !ok {

@@ -27,7 +27,14 @@ func refillTimeoutRetryDuration(c AccountRefillConfig) time.Duration {
 // cannot extend it. Ignore overdue orders only for demand and capacity, never
 // for reconciliation or financial reservations.
 func refillJobTimedOut(c AccountRefillConfig, job AccountRefillJob, now time.Time) bool {
-	return job.Provider != refillProvider558669 && job.pending() && !job.awaitingStudioReceipt() && job.AccountID == 0 && (job.MuzeFallbackJobID != "" ||
+	if !job.pending() || job.AccountID != 0 {
+		return false
+	}
+	// Explicit release persists even if the automatic timeout is later disabled.
+	if job.SchedulingReleasedAt != nil {
+		return true
+	}
+	return !job.awaitingStudioReceipt() && (job.MuzeFallbackJobID != "" ||
 		refillTimeoutRetryEnabled(c) && !job.CreatedAt.IsZero() && !now.Before(job.CreatedAt.Add(refillTimeoutRetryDuration(c))))
 }
 
@@ -58,10 +65,7 @@ func refillTimeoutCandidate(state *accountRefillState, jobs []AccountRefillJob, 
 	var candidate *AccountRefillJob
 	for i := range jobs {
 		j := &jobs[i]
-		if j.Provider == refillProvider558669 && j.pending() {
-			return nil
-		}
-		if !j.pending() || j.AccountID != 0 || j.CreatedAt.IsZero() || j.MuzeFallbackJobID != "" {
+		if !j.pending() || j.AccountID != 0 || j.CreatedAt.IsZero() || j.MuzeFallbackJobID != "" || j.SchedulingReleasedAt != nil {
 			continue
 		}
 		if due := j.CreatedAt.Add(refillTimeoutRetryDuration(c)); due.After(deadline) {
@@ -127,7 +131,7 @@ func captureRefillTimeoutNotice(state *accountRefillState, now time.Time) *refil
 	}
 	notice := &refillTimeoutNotice{ready: state.Evaluation.Ready}
 	for _, job := range state.Jobs {
-		if job.MuzeFallbackJobID == "" && job.TimeoutNotificationAt == nil && refillJobTimedOut(c, job, now) {
+		if job.MuzeFallbackJobID == "" && job.SchedulingReleasedAt == nil && job.TimeoutNotificationAt == nil && refillJobTimedOut(c, job, now) {
 			notice.jobs = append(notice.jobs, job)
 			// Keep each WeCom message bounded. The next tick picks up the rest.
 			if len(notice.jobs) == 3 {

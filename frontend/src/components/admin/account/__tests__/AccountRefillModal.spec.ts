@@ -3,8 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import AccountRefillModal from '../AccountRefillModal.vue'
 import type { Proxy } from '@/types'
 
-const { getImportThreshold, setImportThreshold, get, save, check, retry, manual, download, saveAs, showSuccess, showError, muzeProducts, configureMuze, reconcileMuze, testNotification } = vi.hoisted(() => ({ getImportThreshold: vi.fn(), setImportThreshold: vi.fn(), get: vi.fn(), save: vi.fn(), check: vi.fn(), retry: vi.fn(), manual: vi.fn(), download: vi.fn(), saveAs: vi.fn(), showSuccess: vi.fn(), showError: vi.fn(), muzeProducts: vi.fn(), configureMuze: vi.fn(), reconcileMuze: vi.fn(), testNotification: vi.fn() }))
-vi.mock('@/api/admin/accountRefill', () => ({ accountRefillAPI: { getImportThreshold, setImportThreshold, get, save, check, retry, manual, download, muzeProducts, configureMuze, reconcileMuze, testNotification } }))
+const { getImportThreshold, setImportThreshold, get, save, check, retry, manual, download, saveAs, showSuccess, showError, muzeProducts, configureMuze, reconcileMuze, testNotification, releaseScheduling } = vi.hoisted(() => ({ getImportThreshold: vi.fn(), setImportThreshold: vi.fn(), get: vi.fn(), save: vi.fn(), check: vi.fn(), retry: vi.fn(), manual: vi.fn(), download: vi.fn(), saveAs: vi.fn(), showSuccess: vi.fn(), showError: vi.fn(), muzeProducts: vi.fn(), configureMuze: vi.fn(), reconcileMuze: vi.fn(), testNotification: vi.fn(), releaseScheduling: vi.fn() }))
+vi.mock('@/api/admin/accountRefill', () => ({ accountRefillAPI: { getImportThreshold, setImportThreshold, get, save, check, retry, manual, download, muzeProducts, configureMuze, reconcileMuze, testNotification, releaseScheduling } }))
 vi.mock('file-saver', () => ({ saveAs }))
 vi.mock('@/components/auth/TotpStepUpDialog.vue', () => ({ default: { name: 'TotpStepUpDialog', props: ['controller'], template: '<div />' } }))
 vi.mock('@/api/admin', () => ({ adminAPI: { proxies: { testProxy: vi.fn() } } }))
@@ -45,6 +45,44 @@ async function openProgress() {
 describe('AccountRefillModal', () => {
  beforeEach(() => { sessionStorage.clear(); vi.useFakeTimers(); vi.resetAllMocks(); getImportThreshold.mockResolvedValue(99); get.mockResolvedValue(response()); save.mockImplementation(async (cfg) => ({ ...response(2), config: cfg })); check.mockResolvedValue(response()); manual.mockResolvedValue(response()) })
  afterEach(() => vi.useRealTimers())
+ it('requires acknowledgement to unblock an accepted review order and keeps it visible', async () => {
+  const data = { ...response(), jobs: [{ ...responseWithJobs(1).jobs[0]!, provider: '558669', status: 'review', supplier_status: 'review', billing_status: 'reserved', finished_at: undefined }] }
+  get.mockResolvedValue(data)
+  releaseScheduling.mockResolvedValue({ ...data, jobs: [{ ...data.jobs[0], scheduling_released_at: new Date().toISOString() }] })
+  const w = await openProgress()
+  const button = w.get('[data-testid="refill-release-submit"]')
+  expect(button.attributes('disabled')).toBeDefined()
+  await w.get('[data-testid="refill-release-confirm"]').setValue(true)
+  await button.trigger('click'); await flushPromises()
+  expect(releaseScheduling).toHaveBeenCalledTimes(1)
+  expect(releaseScheduling).toHaveBeenCalledWith('order-1', 2)
+  expect(w.find('[data-testid="refill-release-submit"]').exists()).toBe(false)
+  expect(w.get('[data-testid="refill-manually-released"]').text()).toContain('accountRefill.schedulingReleased')
+  expect(w.get('[data-testid="refill-jobs"]').text()).toContain('accountRefill.states.review')
+  expect(w.get('[data-testid="refill-jobs"]').text()).toContain('reserved')
+  expect(manual).not.toHaveBeenCalled()
+  w.unmount()
+ })
+ it.each(['imported', 'failed', 'delivery_expired', 'dismissed'])('does not offer release for terminal %s orders', async status => {
+  const data = responseWithJobs(1)
+  data.jobs[0]!.status = status
+  get.mockResolvedValue(data)
+  const w = await openProgress()
+  expect(w.find('[data-testid="refill-release-scheduling"]').exists()).toBe(false)
+  w.unmount()
+ })
+ it('preserves the order and shows a failed manual release without buying an account', async () => {
+  const data = responseWithJobs(1); data.jobs[0]!.status = 'review'
+  get.mockResolvedValue(data); releaseScheduling.mockRejectedValue(new Error('busy, retry later'))
+  const w = await openProgress()
+  await w.get('[data-testid="refill-release-confirm"]').setValue(true)
+  await w.get('[data-testid="refill-release-submit"]').trigger('click'); await flushPromises()
+  expect(w.get('[role="alert"]').text()).toBe('busy, retry later')
+  expect(w.find('[data-testid="refill-manually-released"]').exists()).toBe(false)
+  expect(w.find('[data-testid="refill-release-submit"]').exists()).toBe(true)
+  expect(manual).not.toHaveBeenCalled()
+  w.unmount()
+ })
  it('shows a rejected proxy save, keeps the draft on refresh and confirms a successful retry', async () => {
   const w = await open()
   await w.get('[data-testid="refill-proxy-mode"]').setValue('ovh_ipv6_backup')

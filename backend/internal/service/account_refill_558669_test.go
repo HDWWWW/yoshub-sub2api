@@ -283,13 +283,15 @@ func TestRefill558669DeliveryErrorsAndRetryAfter(t *testing.T) {
 	}
 }
 
-func TestRefill558669UncertainOrdersNeverTriggerBackupOrTimeoutPurchase(t *testing.T) {
+func TestRefill558669UncertainOrdersRemainBlockingWhenTimeoutDisabled(t *testing.T) {
 	for _, status := range []string{"queued", "processing", "review", "supplier_unknown", "blocked"} {
 		t.Run(status, func(t *testing.T) {
 			s, store, p, _ := harness558669(t)
 			reserve558669(t, s)
 			store.mutate(t, func(v *accountRefillState) {
 				v.Config.Enabled, v.Config.MonitorEnabled = true, true
+				disabled := false
+				v.Config.TimeoutRetryEnabled = &disabled
 				v.Config.MuzeFallback = &AccountRefillMuzeFallbackConfig{Enabled: true, Provider: "1208", FailureThreshold: 1, TimeoutMinutes: 1}
 				v.Jobs[0].ManualRequestID = ""
 				v.Jobs[0].Reason = "自动补号"
