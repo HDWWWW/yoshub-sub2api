@@ -314,7 +314,7 @@ export default {
   "loadError": "加载失败，请重试。",
   "saved": "设置已保存",
   "specifiedProxyRequired": "请选择要绑定的代理，再保存规则。",
-  "backupPoolHint": "规则可以先保存。开启备用池自动分配后，这条规则才能新增补号。",
+  "backupPoolHint": "备用池自动分配关闭时，补号会从主池领取独占 IPv6。重新开启后继续按本规则分配。",
   "dirty": "有未保存的更改",
   "conflict": "配置已被其他页面修改。重新打开后再编辑。",
   "error": "操作失败，请重试。",

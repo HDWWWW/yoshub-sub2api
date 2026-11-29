@@ -23,7 +23,8 @@ func (r *proxyRepository) ipv6Client(pool ovhipv6.Pool) *ovhipv6.Client {
 }
 
 func (r *proxyRepository) ListIPv6Retirements(ctx context.Context, before int64) ([]ovhipv6.Retirement, error) {
-	rows, err := r.sql.QueryContext(ctx, `SELECT id,host(address),pool,retired_at FROM yoshub_ovh_ipv6_retirements WHERE ($1::bigint=0 OR id<$1) ORDER BY id DESC LIMIT 50`, before)
+	rows, err := r.sql.QueryContext(ctx, `SELECT id,host(address),pool,retired_at FROM yoshub_ovh_ipv6_retirements
+		WHERE ($1::bigint=0 OR id<$1) AND ($2::text='' OR pool=$2) ORDER BY id DESC LIMIT 50`, before, ovhipv6.PoolFilter(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +56,8 @@ func (r *proxyRepository) selectStandbyIPv6(ctx context.Context, mode string) (i
 			return 0, err
 		}
 		if !enabled {
-			return 0, fmt.Errorf("请先开启备用池自动分配")
+			// Leave this rule's next turn in place until rotation is enabled again.
+			return r.allocateOVHIPv6(ovhipv6.WithPool(ctx, ovhipv6.Primary))
 		}
 	}
 	pool := ovhipv6.Backup

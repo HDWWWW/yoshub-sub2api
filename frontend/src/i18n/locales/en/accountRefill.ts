@@ -314,7 +314,7 @@ export default {
   "loadError": "Unable to load. Please retry.",
   "saved": "Settings saved",
   "specifiedProxyRequired": "Select a proxy before saving this rule.",
-  "backupPoolHint": "You can save this rule now. It can place new orders once automatic allocation is enabled for the backup pool.",
+  "backupPoolHint": "When automatic standby allocation is off, new accounts receive a dedicated IPv6 from the primary pool. Enabling standby resumes this rule.",
   "dirty": "Unsaved changes",
   "conflict": "Settings changed in another session. Reopen before editing.",
   "error": "Operation failed. Please retry.",
