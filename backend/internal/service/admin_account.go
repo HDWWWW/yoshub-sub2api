@@ -109,6 +109,7 @@ func cloneAccountJSONMap(value map[string]any) (map[string]any, error) {
 var duplicateAccountDiscardedExtraKeys = map[string]struct{}{
 	// A retry identity belongs to the operation that created one copy, not to later copies.
 	duplicateAccountOperationIDExtraKey: {},
+	excelBPSAuthorizationReceiptKey:     {},
 	// Keep the copy's local name until its administrator opts into group sync.
 	UpstreamBillingGroupSyncEnabledExtraKey: {},
 	// External sync identity belongs to one local account only.
@@ -231,6 +232,24 @@ func (s *adminServiceImpl) findDuplicateByOperationID(ctx context.Context, opera
 	}
 	account := accounts[0]
 	return &account, nil
+}
+
+const excelBPSAuthorizationReceiptKey = "excel_bps_authorization_receipt"
+
+// A receipt confirms the same write saved the Excel credentials and the account
+// settings. A previous successful authorization cannot confirm the new callback.
+func (s *adminServiceImpl) ExcelBPSAuthorizationSaved(ctx context.Context, receipt string, accountID int64) (bool, error) {
+	matches, err := s.accountRepo.FindByExtraField(ctx, excelBPSAuthorizationReceiptKey, receipt)
+	if err != nil {
+		return false, err
+	}
+	for i := range matches {
+		a := &matches[i]
+		if (accountID == 0 || accountID == a.ID) && a.IsExcelOAuth() && a.GetCredential(excelBPSAuthorizationReceiptKey) == receipt {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // RecoverDuplicateAccount performs a read-only lookup for an already committed duplicate.

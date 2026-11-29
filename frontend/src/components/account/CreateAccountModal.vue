@@ -3888,7 +3888,7 @@
           {{
             currentOAuthLoading
               ? t('admin.accounts.oauth.verifying')
-              : t('admin.accounts.oauth.completeAuth')
+              : openaiOAuth.excelReceipt.value ? t('admin.accounts.openai.excelCheckSave') : t('admin.accounts.oauth.completeAuth')
           }}
         </button>
       </div>
@@ -4249,6 +4249,7 @@ import { OPENAI_EXCEL_CLIENT_ID } from '@/composables/useOpenAIOAuth'
 // Type for exposed OAuthAuthorizationFlow component
 // Note: defineExpose automatically unwraps refs, so we use the unwrapped types
 interface OAuthFlowExposed {
+  clearCallback?: () => void
   authCode: string
   oauthState: string
   projectId: string
@@ -5129,6 +5130,7 @@ const expiresAtInput = computed({
 })
 
 const canExchangeCode = computed(() => {
+  if (openaiOAuth.excelReceipt.value) return !openaiOAuth.excelSaving.value
   const authCode = oauthFlowRef.value?.authCode || ''
   if (form.platform === 'openai') {
     return authCode.trim() && openaiOAuth.sessionId.value && !openaiOAuth.loading.value
@@ -6714,9 +6716,9 @@ const handleGrokAuthorizePassword = async (emailPasswordInput: string) => {
 }
 
 // OpenAI OAuth 授权码兑换
-const handleOpenAIExchange = async (authCode: string) => {
+const saveOpenAIExchange = async (authCode: string, receipt?: string): Promise<boolean> => {
   const oauthClient = openaiOAuth
-  if (!authCode.trim() || !oauthClient.sessionId.value) return
+  if (!authCode.trim() || !oauthClient.sessionId.value) return false
 
   oauthClient.loading.value = true
   oauthClient.error.value = ''
@@ -6726,16 +6728,17 @@ const handleOpenAIExchange = async (authCode: string) => {
     if (!stateToUse) {
       oauthClient.error.value = t('admin.accounts.oauth.authFailed')
       appStore.showError(oauthClient.error.value)
-      return
+      return false
     }
 
+    if (receipt) oauthFlowRef.value?.clearCallback?.()
     const tokenInfo = await oauthClient.exchangeAuthCode(
       authCode.trim(),
       oauthClient.sessionId.value,
       stateToUse,
       form.proxy_id
     )
-    if (!tokenInfo) return
+    if (!tokenInfo || (receipt && receipt !== oauthClient.excelReceipt.value)) return false
 
     const credentials = oauthClient.buildCredentials(tokenInfo)
     const oauthExtra = oauthClient.buildExtraInfo(tokenInfo) as Record<string, unknown> | undefined
@@ -6758,7 +6761,7 @@ const handleOpenAIExchange = async (authCode: string) => {
 
     // 应用临时不可调度配置
     if (!applyTempUnschedConfig(credentials)) {
-      return
+      return false
     }
 
     if (shouldCreateOpenAI) {
@@ -6767,8 +6770,8 @@ const handleOpenAIExchange = async (authCode: string) => {
         notes: form.notes,
         platform: 'openai',
         type: 'oauth',
-        credentials,
-        extra: withAccountRequestSettings(extra),
+        credentials: receipt ? { ...credentials, excel_bps_authorization_receipt: receipt } : credentials,
+        extra: withAccountRequestSettings(receipt ? { ...extra, excel_bps_authorization_receipt: receipt } : extra),
         ...accountDeliveryPayload(),
         concurrency: form.concurrency,
         load_factor: form.load_factor ?? undefined,
@@ -6778,17 +6781,27 @@ const handleOpenAIExchange = async (authCode: string) => {
         expires_at: form.expires_at,
         auto_pause_on_expired: autoPauseOnExpired.value
       })
-      appStore.showSuccess(t('admin.accounts.accountCreated'))
     }
 
-    emit('created')
-    handleClose()
+    return true
   } catch (error: any) {
+    if (receipt) throw error
     oauthClient.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
     appStore.showError(oauthClient.error.value)
+    return false
   } finally {
     oauthClient.loading.value = false
   }
+}
+
+const handleOpenAIExchange = async (authCode: string) => {
+  const saved = openaiOAuthProfile.value === 'excel'
+    ? await openaiOAuth.submitExcelCallback(receipt => saveOpenAIExchange(authCode, receipt))
+    : await saveOpenAIExchange(authCode)
+  if (!saved) return
+  appStore.showSuccess(t('admin.accounts.accountCreated'))
+  emit('created')
+  handleClose()
 }
 
 // OpenAI 手动 RT 批量验证和创建

@@ -835,6 +835,11 @@ export default {
         excelModelsHint: "每行一个上游模型名，也可用逗号分隔。留空表示全部；填写后只接所列模型。",
         excelOmitTools: "允许忽略不受支持的托管工具，并向模型说明不可用",
         excelIgnoreEncrypted: "允许用省略说明替代无法转发的加密历史（可能损失上下文）",
+        excelCheckSave: "检查本次授权是否已保存",
+        excelSaveUnconfirmed: "暂未确认保存结果。可以再次检查，也可以生成新授权链接。",
+        excelWebSearch: "使用此 BPS 账号联网搜索",
+        excelAutoSearch: "自动向模型提供搜索工具",
+        excelWebSearchHint: "搜索和后续回答会消耗该账号的上游用量。",
         excelCacheInput: "下游将缓存写入计为普通输入（本地保留原始用量）",
         wsMode: 'WS mode',
         wsModeDesc:

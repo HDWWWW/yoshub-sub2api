@@ -708,6 +708,11 @@ export default {
         excelModelsHint: "Upstream model names, one per line or comma separated. Empty allows all; otherwise only listed models are eligible.",
         excelOmitTools: "Allow omission of unsupported hosted tools with a capability notice",
         excelIgnoreEncrypted: "Replace unsupported encrypted history with an omission notice (may lose context)",
+        excelCheckSave: "Check whether this authorization was saved",
+        excelSaveUnconfirmed: "The save is unconfirmed. Check again or generate a new authorization link.",
+        excelWebSearch: "Use this BPS account for web search",
+        excelAutoSearch: "Automatically offer web search to the model",
+        excelWebSearchHint: "Searches and follow-up responses consume upstream usage for this account.",
         excelCacheInput: "Expose cache writes as regular input downstream (retain original usage locally)",
         wsMode: 'WS mode',
         wsModeDesc:
