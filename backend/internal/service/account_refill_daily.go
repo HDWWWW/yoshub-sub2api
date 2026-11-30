@@ -283,6 +283,9 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 		for _, i := range supplier558669Slots {
 			quote, err := quote558669FromCatalog(state, routes[i].plan)
 			if err != nil {
+				if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
+					return false, emergencyErr
+				}
 				return blocked(err.Error())
 			}
 			quotes[i] = *quote
@@ -299,6 +302,9 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 	if len(muzeSlots) > 0 {
 		batch, id, err := s.muzePurchaseQuote(ctx, state, muzePlans, false, persist)
 		if err != nil {
+			if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
+				return false, emergencyErr
+			}
 			return blocked(err.Error())
 		}
 		connectionID = id
@@ -333,6 +339,9 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 			plan := routes[i].plan
 			index := slices.IndexFunc(catalog.Items, func(q RefillQuote) bool { return q.Service == "refill" && q.Plan == plan && q.Enabled })
 			if index < 0 {
+				if err := s.enterRefillEmergency(ctx, state); err != nil {
+					return false, err
+				}
 				return blocked("所选补号套餐暂不可用")
 			}
 			quote := catalog.Items[index]

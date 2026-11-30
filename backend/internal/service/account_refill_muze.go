@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -227,6 +228,23 @@ func (s *AccountRefillService) muzePurchaseQuote(ctx context.Context, state *acc
 					return nil, "", supplyUnavailable("Muze " + p.Product + "：" + p.BlockedReason)
 				}
 			}
+		}
+		// Compare the same requested batch without a stock constraint. If the
+		// wallet, subscriptions or another supplier gate also prevents it,
+		// the quote alone does not confirm a stock-only shortage.
+		restocked := slices.Clone(products)
+		for i := range restocked {
+			p := &restocked[i]
+			if p.Stock == 0 && p.BlockedReason == "该套餐当前无库存" {
+				p.BlockedReason = ""
+			}
+			p.Stock = len(plans)
+			if !p.Closed && !p.Expired && p.BlockedReason == "" {
+				p.AvailableNow = p.Remaining
+			}
+		}
+		if _, ok := allocateMuzeProducts(restocked, plans, exact, newMuzeHolds()); ok {
+			return nil, "", refillStockUnavailable("Muze 所选套餐库存不足")
 		}
 		return nil, "", supplyUnavailable("Muze 所选套餐库存或次数不足")
 	}

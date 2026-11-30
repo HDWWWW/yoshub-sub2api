@@ -102,7 +102,9 @@ func (s *AccountRefillService) advanceMuzeJob(ctx context.Context, state *accoun
 				j.Status, j.SupplierStatus, j.SupplierError = "failed", "rejected", rejection.Error()
 				j.Error, j.FinishedAt, j.BudgetReleased = "muze 拒绝下单："+j.SupplierError, &now, true
 				state.Muze.CheckedAt = nil
-				markRefillFailureReplacement(state, j)
+				if err := s.confirmRefillFailure(ctx, state, j); err != nil {
+					return err
+				}
 				if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
 					return err
 				}
@@ -161,7 +163,9 @@ func (s *AccountRefillService) advanceMuzeJob(ctx context.Context, state *accoun
 	if !cycle.Pushed && (cycle.Status == "failed" || cycle.RefundPhase == "returned" || cycle.Status == "returned") {
 		j.Status, j.Error, j.FinishedAt = "failed", "muze 订单已结束，请以号商记录核对次数", &now
 		j.BudgetReleased = cycle.RefundPhase == "returned" || cycle.Status == "returned"
-		markRefillFailureReplacement(state, j)
+		if err := s.confirmRefillFailure(ctx, state, j); err != nil {
+			return err
+		}
 		if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
 			return err
 		}
@@ -198,6 +202,7 @@ func (s *AccountRefillService) advanceMuzeJob(ctx context.Context, state *accoun
 	}
 	j.Status, j.Error, j.FinishedAt = "imported", "", &now
 	completeRefillExpiryDemand(state, *j)
+	s.finishEmergencyDelivery(ctx, state, j)
 	state.Message = "muze账号已推入号池，并已应用本单保存的推送设置"
 	if err := s.notifyRefillImported(ctx, state, j, persist); err != nil {
 		return err

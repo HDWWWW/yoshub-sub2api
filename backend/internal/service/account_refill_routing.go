@@ -122,12 +122,17 @@ func (s *AccountRefillService) submitRefillReservation(ctx context.Context, stat
 // A documented refusal to supply a plan is distinct from a failed HTTP read or
 // local reservations. Only the former can drive stock-based supplier failover.
 type refillSupplyUnavailable struct {
+	stock bool
 	*ManualAccountRefillValidationError
 }
 
 func (e *refillSupplyUnavailable) Unwrap() error { return e.ManualAccountRefillValidationError }
 func supplyUnavailable(message string) error {
-	return &refillSupplyUnavailable{&ManualAccountRefillValidationError{Message: message}}
+	return &refillSupplyUnavailable{ManualAccountRefillValidationError: &ManualAccountRefillValidationError{Message: message}}
+}
+
+func refillStockUnavailable(message string) error {
+	return &refillSupplyUnavailable{stock: true, ManualAccountRefillValidationError: &ManualAccountRefillValidationError{Message: message}}
 }
 
 type refillSupplyShortage struct {
@@ -179,12 +184,15 @@ func (s *AccountRefillService) automaticPrimaryQuote(ctx context.Context, state 
 		}
 		return q, "", nil
 	}
-	return nil, "", supplyUnavailable("1208 所选补号套餐暂不可用")
+	return nil, "", refillStockUnavailable("1208 所选补号套餐暂不可用")
 }
 
 func (s *AccountRefillService) automaticQuote(ctx context.Context, state *accountRefillState, route refillRoute, now time.Time, persist func() error) (*RefillQuote, string, bool, error) {
 	primary, plan := route.provider, route.plan
 	q, connection, err := s.automaticPrimaryQuote(ctx, state, primary, plan, persist)
+	if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
+		return nil, "", false, emergencyErr
+	}
 	rule := state.Config.MuzeFallback
 	if state.Config.backupProvider(primary) == primary {
 		return q, connection, false, err

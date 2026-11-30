@@ -37,6 +37,7 @@ type AccountRefillRotationStep struct {
 }
 
 type AccountRefillConfig struct {
+	EmergencyConcurrency      *RefillEmergencyConfig                 `json:"emergency_concurrency,omitempty"`
 	Supplier558669            *Refill558669Limits                    `json:"supplier_558669,omitempty"`
 	PrimaryProvider           string                                 `json:"primary_provider,omitempty"`
 	MuzeFallback              *AccountRefillMuzeFallbackConfig       `json:"muze_fallback,omitempty"`
@@ -115,6 +116,9 @@ func DefaultAccountRefillConfig() AccountRefillConfig {
 }
 
 func (c AccountRefillConfig) Validate() error {
+	if v := c.EmergencyConcurrency; v != nil && (v.Limit < 0 || v.Limit > 10000 || v.Enabled && v.Limit < 1) {
+		return errors.New("应急并发须为 1–10000 的整数")
+	}
 	if c.PrimaryProvider != "" && c.PrimaryProvider != "1208" && c.PrimaryProvider != refillProviderMuze && c.PrimaryProvider != refillProvider558669 {
 		return errors.New("无效的主号商")
 	}
@@ -329,6 +333,8 @@ type AccountRefillEvaluation struct {
 }
 
 type accountRefillState struct {
+	Emergency             *refillEmergencyState                       `json:"emergency,omitempty"`
+	EmergencyGeneration   int64                                       `json:"emergency_generation,omitempty"`
 	Supplier558669        refill558669State                           `json:"supplier_558669,omitempty"`
 	MuzeFallback          accountRefillMuzeFallbackState              `json:"muze_fallback"`
 	WorkdayCalendar       *refillWorkdayCalendar                      `json:"workday_calendar,omitempty"`

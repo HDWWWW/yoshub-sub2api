@@ -36,6 +36,17 @@
               <label class="flex items-center gap-2 text-sm font-medium"><input v-model="form.immediate_failure_retry" type="checkbox" data-testid="refill-immediate-failure-retry" />{{ t('accountRefill.immediateFailureRetry') }}</label>
               <p class="mt-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{{ t('accountRefill.immediateFailureRetryHint') }}</p>
             </div>
+            <div v-if="form.emergency_concurrency" class="space-y-2 rounded-lg border border-gray-200 p-4 dark:border-dark-700">
+              <label class="flex items-center gap-2 text-sm font-medium">
+                <input v-model="form.emergency_concurrency.enabled" type="checkbox" data-testid="refill-emergency-enabled" />{{ t('accountRefill.emergencyEnabled') }}
+              </label>
+              <label v-if="form.emergency_concurrency.enabled" class="block max-w-xs">
+                <span class="input-label">{{ t('accountRefill.emergencyLimit') }}</span>
+                <input v-model.number="form.emergency_concurrency.limit" type="number" min="1" max="10000" step="1" required class="input" data-testid="refill-emergency-limit" />
+              </label>
+              <p class="input-hint">{{ t('accountRefill.emergencyHint') }}</p>
+              <p v-if="view.emergency_since" class="text-sm text-amber-700 dark:text-amber-300" role="status" data-testid="refill-emergency-active">{{ t('accountRefill.emergencyActive', { limit: view.config.emergency_concurrency?.limit, time: date(view.emergency_since) }) }}</p>
+            </div>
             <div class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700">
               <label class="flex items-center gap-2 text-sm font-medium"><input v-model="form.timeout_retry_enabled" type="checkbox" data-testid="refill-timeout-retry-enabled" />{{ t('accountRefill.timeoutRetryEnabled') }}</label>
               <label class="block sm:max-w-xs"><span class="input-label">{{ t('accountRefill.timeoutRetryMinutes') }}</span><input v-model.number="form.timeout_retry_minutes" type="number" min="1" max="1440" step="1" required class="input" data-testid="refill-timeout-retry-minutes" /></label>
@@ -629,6 +640,7 @@ function accept(data: RefillView, reset: boolean) {
   data.config.delivery.health_duration_minutes ||= 100
   data.config.forecast_enabled ??= true
   data.config.immediate_failure_retry ??= true
+  data.config.emergency_concurrency ??= { enabled: false, limit: data.config.import_concurrency || 60 }
   data.config.timeout_retry_enabled ??= true
   data.config.timeout_retry_notify ??= true
   data.config.timeout_retry_minutes ??= 10
@@ -731,6 +743,10 @@ async function revealInvalidField(event: Event) {
 }
 async function save() {
   if (!form.value || busy.value || conflict.value) return
+  const emergency = form.value.emergency_concurrency
+  if (emergency?.enabled && (!Number.isInteger(emergency.limit) || emergency.limit < 1 || emergency.limit > 10000)) {
+    return saveError(t('accountRefill.emergencyInvalid'), 'rules')
+  }
   if (form.value.delivery.proxy_mode === 'specified' && !form.value.delivery.proxy_id) {
     return saveError(t('accountRefill.specifiedProxyRequired'), 'delivery')
   }
@@ -764,6 +780,9 @@ async function save() {
   busy.value = true; error.value = ''
   try {
     const config = JSON.parse(JSON.stringify(form.value)) as RefillConfig
+    if (config.emergency_concurrency && !config.emergency_concurrency.enabled && !Number.isInteger(config.emergency_concurrency.limit)) {
+      config.emergency_concurrency.limit = config.import_concurrency || 60
+    }
     config.delivery.model_mapping = parsed as Record<string, string>
     const data = qqSecret.value
       ? await accountRefillAPI.save(config, token.value, revision, webhook.value, qqSecret.value)

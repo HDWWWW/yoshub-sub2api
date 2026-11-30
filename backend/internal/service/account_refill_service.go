@@ -16,6 +16,7 @@ import (
 )
 
 type accountRefillAccounts interface {
+	ListAllWithFilters(context.Context, string, string, string, string, int64, string) ([]Account, error)
 	ListByGroup(context.Context, int64) ([]Account, error)
 	GetByIDs(context.Context, []int64) ([]*Account, error)
 	FindByExtraField(context.Context, string, any) ([]Account, error)
@@ -69,6 +70,9 @@ func NewAccountRefillService(store AccountRefillStore, encryptor SecretEncryptor
 func (s *AccountRefillService) Start() {
 	ctx, stop := context.WithCancel(context.Background())
 	s.cancel = stop
+	startup, cancel := context.WithTimeout(ctx, 3*time.Second)
+	s.restoreRefillEmergencies(startup)
+	cancel()
 	s.calendarWake = make(chan struct{}, 1)
 	s.wg.Add(1)
 	go func() {
@@ -125,6 +129,7 @@ func (s *AccountRefillService) Stop() {
 }
 
 type AccountRefillView struct {
+	EmergencySince            *time.Time                                  `json:"emergency_since"`
 	Supplier558669            Refill558669View                            `json:"supplier_558669"`
 	MuzeFallbackStatus        AccountRefillMuzeFallbackStatus             `json:"muze_fallback_status"`
 	WorkdayCalendar           *AccountRefillCalendarView                  `json:"workday_calendar,omitempty"`
@@ -192,7 +197,14 @@ func (s *AccountRefillService) View(ctx context.Context) (*AccountRefillView, er
 	if err != nil {
 		return nil, err
 	}
-	return &AccountRefillView{DailyScheduleStatuses: state.DailyScheduleStatuses, Muze: state.Muze.view(), DailyScheduleStatus: state.DailyScheduleStatus, WebhookConfigured: state.EncryptedWebhook != "", QQSecretConfigured: state.EncryptedQQSecret != "", NotificationStatus: state.NotificationStatus, Config: state.Config, Revision: state.Revision, TokenConfigured: state.EncryptedToken != "", Key: state.Key, Wallet: state.Wallet, LeaseSyncAt: state.LeaseSyncAt, LeaseSyncMessage: state.LeaseSyncMessage,
+	if state.Config.EmergencyConcurrency == nil {
+		state.Config.EmergencyConcurrency = &RefillEmergencyConfig{Limit: state.Config.ImportConcurrency}
+	}
+	var since *time.Time
+	if state.Emergency != nil {
+		since = &state.Emergency.Since
+	}
+	return &AccountRefillView{EmergencySince: since, DailyScheduleStatuses: state.DailyScheduleStatuses, Muze: state.Muze.view(), DailyScheduleStatus: state.DailyScheduleStatus, WebhookConfigured: state.EncryptedWebhook != "", QQSecretConfigured: state.EncryptedQQSecret != "", NotificationStatus: state.NotificationStatus, Config: state.Config, Revision: state.Revision, TokenConfigured: state.EncryptedToken != "", Key: state.Key, Wallet: state.Wallet, LeaseSyncAt: state.LeaseSyncAt, LeaseSyncMessage: state.LeaseSyncMessage,
 		Catalog: state.Catalog, CatalogAt: state.CatalogAt, IdentityAt: state.IdentityAt, Jobs: refillJobsForDisplay(state.Jobs), Evaluation: state.Evaluation,
 		Daily: daily, NextCheckAt: state.NextCheckAt, NextIntervalAt: state.NextIntervalAt, Message: state.Message, ImportExpiryOffsetMinutes: state.Config.ImportExpiryGraceMinutes,
 		Rules: rules, RotationCursor: state.RotationCursor, NextPlan: nextRefillPurchasePlan(&state), NextProvider: refillPublicProvider(nextRefillPurchaseRoute(&state).provider), WorkdayCalendar: state.WorkdayCalendar.view(),
@@ -424,6 +436,15 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			enabled := *state.Config.ForecastEnabled
 			c.ForecastEnabled = &enabled
 		}
+		if c.EmergencyConcurrency == nil {
+			c.EmergencyConcurrency = state.Config.EmergencyConcurrency
+		}
+		if state.Emergency != nil && c.EmergencyConcurrency != nil && *c.EmergencyConcurrency != *state.Config.EmergencyConcurrency {
+			state.EmergencyGeneration++
+			if !c.EmergencyConcurrency.Enabled {
+				state.Emergency = nil
+			}
+		}
 		if c.ImmediateFailureRetry == nil && state.Config.ImmediateFailureRetry != nil {
 			enabled := *state.Config.ImmediateFailureRetry
 			c.ImmediateFailureRetry = &enabled
@@ -476,7 +497,7 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 		state.LeaseSyncAt = nil
 		state.DemandSince = nil
 		state.Message = "配置已保存"
-		return saveRefillState(&state, save)
+		return s.saveRefillRuntime(&state, save)
 	})
 }
 
@@ -548,7 +569,12 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			return nil
 		}
 		now := time.Now()
-		persist := func() error { return saveRefillState(&state, save) }
+		persist := func() error { return s.saveRefillRuntime(&state, save) }
+		if !preview {
+			if err := s.recoverRefillEmergency(ctx, &state, persist); err != nil {
+				return err
+			}
+		}
 		var timeoutNotice *refillTimeoutNotice
 		defer func() {
 			if !preview && runErr == nil {
@@ -928,6 +954,7 @@ func (s *AccountRefillService) advance(ctx context.Context, token string, state 
 			j.Error = ""
 			j.FinishedAt = &now
 			completeRefillExpiryDemand(state, *j)
+			s.finishEmergencyDelivery(ctx, state, j)
 			state.Message = "新账号已导入并绑定分组"
 			if err := s.notifyRefillImported(ctx, state, j, persist); err != nil {
 				return err
@@ -999,7 +1026,9 @@ func (s *AccountRefillService) advance(ctx context.Context, token string, state 
 			u.Points = refillMax(0, u.Points-j.Price)
 			state.Usage[day] = u
 			j.BudgetReleased = true
-			markRefillFailureReplacement(state, j)
+			if err := s.confirmRefillFailure(ctx, state, j); err != nil {
+				return err
+			}
 		}
 		if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
 			return err

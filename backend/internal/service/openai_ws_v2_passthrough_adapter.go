@@ -910,7 +910,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		}
 		dialCtx, cancelDial := context.WithTimeout(ctx, s.openAIWSDialTimeout())
 		pool := s.getOpenAIWSConnPool()
-		releaseConn, finishDial, capacityErr := pool.reserveSmartWSDial(dialCtx, openAIWSAcquireRequest{Account: account, WSURL: wsURL, Headers: headers, ProxyURL: proxyURL})
+		releaseConn, finishDial, capacityErr := pool.reserveSmartWSDial(dialCtx, openAIWSAcquireRequest{RefillGroupID: getOpenAIGroupIDFromContext(c), Account: account, WSURL: wsURL, Headers: headers, ProxyURL: proxyURL})
 		if capacityErr != nil {
 			cancelDial()
 			return capacityErr

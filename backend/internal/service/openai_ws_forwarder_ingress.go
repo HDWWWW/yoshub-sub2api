@@ -934,10 +934,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		return fmt.Errorf("build ws headers: %w", buildHdrErr)
 	}
 	baseAcquireReq := openAIWSAcquireRequest{
-		Account:      account,
-		WSURL:        wsURL,
-		Headers:      wsHeaders,
-		IsolationKey: fmt.Sprintf("native:%d:%s", getAPIKeyIDFromContext(c), sessionHash),
+		RefillGroupID: groupID,
+		Account:       account,
+		WSURL:         wsURL,
+		Headers:       wsHeaders,
+		IsolationKey:  fmt.Sprintf("native:%d:%s", getAPIKeyIDFromContext(c), sessionHash),
 		HeadersFactory: func(factoryCtx context.Context, headers http.Header) (http.Header, error) {
 			return s.refreshOpenAIAgentIdentityHeaders(factoryCtx, account, headers)
 		},

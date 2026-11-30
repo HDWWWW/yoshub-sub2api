@@ -36,6 +36,7 @@ export interface RefillDeliveryConfig {
   model_mapping: Record<string, string>
 }
 export interface RefillConfig {
+  emergency_concurrency?: { enabled: boolean; limit: number }
   primary_provider?: RefillProvider
   supplier_558669?: { max_unit_price: number; daily_max_points: number } | null
   muze_fallback?: { provider?: '' | RefillProvider; enabled: boolean; failure_threshold: number; timeout_minutes: number } | null
@@ -149,6 +150,7 @@ export interface MuzeCatalog {
   checked_at: string | null
 }
 export interface RefillView {
+  emergency_since?: string | null
   supplier_558669?: Supplier558669View
   muze_fallback_status?: { consecutive_failures: number; last_at: string | null; message: string }
   workday_calendar?: { years: number[]; synced_at: string; checked_at: string; message: string }

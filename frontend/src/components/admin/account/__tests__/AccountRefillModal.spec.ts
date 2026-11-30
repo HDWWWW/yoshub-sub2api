@@ -45,6 +45,27 @@ async function openProgress() {
 describe('AccountRefillModal', () => {
  beforeEach(() => { sessionStorage.clear(); vi.useFakeTimers(); vi.resetAllMocks(); getImportThreshold.mockResolvedValue(99); get.mockResolvedValue(response()); save.mockImplementation(async (cfg) => ({ ...response(2), config: cfg })); check.mockResolvedValue(response()); manual.mockResolvedValue(response()) })
  afterEach(() => vi.useRealTimers())
+ it('saves an emergency limit, restores the saved value and allows turning it off', async () => {
+  let w = await open()
+  expect(w.get<HTMLInputElement>('[data-testid="refill-emergency-enabled"]').element.checked).toBe(false)
+  await w.get('[data-testid="refill-emergency-enabled"]').setValue(true)
+  await w.get('[data-testid="refill-emergency-limit"]').setValue(0)
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(save).not.toHaveBeenCalled()
+  await w.get('[data-testid="refill-emergency-limit"]').setValue(80)
+  await w.get('form').trigger('submit'); await flushPromises()
+  const config = save.mock.calls[0]![0]
+  expect(config.emergency_concurrency).toEqual({ enabled: true, limit: 80 })
+  w.unmount()
+  get.mockResolvedValue({ ...response(2), config, emergency_since: '2026-11-30T00:00:00Z' })
+  w = await open()
+  expect(w.get<HTMLInputElement>('[data-testid="refill-emergency-limit"]').element.value).toBe('80')
+  expect(w.get('[data-testid="refill-emergency-active"]').exists()).toBe(true)
+  await w.get('[data-testid="refill-emergency-enabled"]').setValue(false)
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(save.mock.calls.at(-1)![0].emergency_concurrency).toEqual({ enabled: false, limit: 80 })
+  w.unmount()
+ })
  it('shows a rejected proxy save, keeps the draft on refresh and confirms a successful retry', async () => {
   const w = await open()
   await w.get('[data-testid="refill-proxy-mode"]').setValue('ovh_ipv6_backup')

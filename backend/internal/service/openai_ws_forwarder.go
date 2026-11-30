@@ -277,6 +277,7 @@ func (s *OpenAIGatewayService) getOpenAIWSConnPool() *openAIWSConnPool {
 		if s.openaiWSPool == nil {
 			s.openaiWSPool = newOpenAIWSConnPool(s.cfg)
 		}
+		s.openaiWSPool.concurrency = s.concurrencyService
 		s.openaiWSPool.onHandshakeStatus = s.observeRiskHandshake
 	})
 	return s.openaiWSPool

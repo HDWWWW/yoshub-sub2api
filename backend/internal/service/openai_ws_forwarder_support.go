@@ -530,6 +530,7 @@ func (s *OpenAIGatewayService) selectAccountByPreviousResponseIDForCapability(
 	requiredCapability OpenAIEndpointCapability,
 	requireCompact bool,
 ) (*AccountSelectionResult, error) {
+	ctx = WithRefillSchedulingGroup(ctx, groupID)
 	if s == nil {
 		return nil, nil
 	}

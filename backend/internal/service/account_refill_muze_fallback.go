@@ -202,6 +202,9 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	}
 	quote, connectionID, err := s.routedQuote(ctx, state, provider, "pro20x", persist)
 	if err != nil {
+		if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
+			return false, emergencyErr
+		}
 		return blocked(err.Error())
 	}
 	// Supplier quota requests can be slow. Recheck the actual gap immediately
