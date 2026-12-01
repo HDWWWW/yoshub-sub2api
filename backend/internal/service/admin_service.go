@@ -411,6 +411,7 @@ type UpdateGroupInput struct {
 }
 
 type CreateAccountInput struct {
+	IPv6Rotation *AccountIPv6RotationConfig // Internal refill policy, saved atomically with the account.
 	// InitiallyInactive keeps staged background imports out of scheduling until finalized.
 	InitiallyInactive  bool
 	ProxyMode          string // 受限写入在验权后选择代理。

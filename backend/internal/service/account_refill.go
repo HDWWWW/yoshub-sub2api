@@ -84,25 +84,26 @@ type AccountRefillConfig struct {
 }
 
 type AccountRefillDeliveryConfig struct {
-	SameAccountRetryCount            *int              `json:"same_account_retry_count,omitempty"`
-	PrivacyEnabled                   *bool             `json:"privacy_enabled,omitempty"`
-	OpenAIResponsesFlattenNamespaces *bool             `json:"openai_responses_flatten_namespaces,omitempty"`
-	WSMode                           string            `json:"ws_mode"`
-	ProxyMode                        string            `json:"proxy_mode"`
-	ProxyID                          *int64            `json:"proxy_id"`
-	NameTemplate                     string            `json:"name_template"`
-	NotesTemplate                    string            `json:"notes_template"`
-	Priority                         int               `json:"priority"`
-	LoadFactor                       int               `json:"load_factor"`
-	RateMultiplier                   float64           `json:"rate_multiplier"`
-	AutoPauseOnExpired               bool              `json:"auto_pause_on_expired"`
-	Status                           string            `json:"status"`
-	Schedulable                      bool              `json:"schedulable"`
-	FingerprintMode                  string            `json:"fingerprint_mode"`
-	ExpiryMode                       string            `json:"expiry_mode"`
-	FixedExpiresAt                   *int64            `json:"fixed_expires_at"`
-	HealthDurationMinutes            int               `json:"health_duration_minutes,omitempty"`
-	ModelMapping                     map[string]string `json:"model_mapping"`
+	IPv6Rotation                     *AccountIPv6RotationConfig `json:"ipv6_rotation,omitempty"`
+	SameAccountRetryCount            *int                       `json:"same_account_retry_count,omitempty"`
+	PrivacyEnabled                   *bool                      `json:"privacy_enabled,omitempty"`
+	OpenAIResponsesFlattenNamespaces *bool                      `json:"openai_responses_flatten_namespaces,omitempty"`
+	WSMode                           string                     `json:"ws_mode"`
+	ProxyMode                        string                     `json:"proxy_mode"`
+	ProxyID                          *int64                     `json:"proxy_id"`
+	NameTemplate                     string                     `json:"name_template"`
+	NotesTemplate                    string                     `json:"notes_template"`
+	Priority                         int                        `json:"priority"`
+	LoadFactor                       int                        `json:"load_factor"`
+	RateMultiplier                   float64                    `json:"rate_multiplier"`
+	AutoPauseOnExpired               bool                       `json:"auto_pause_on_expired"`
+	Status                           string                     `json:"status"`
+	Schedulable                      bool                       `json:"schedulable"`
+	FingerprintMode                  string                     `json:"fingerprint_mode"`
+	ExpiryMode                       string                     `json:"expiry_mode"`
+	FixedExpiresAt                   *int64                     `json:"fixed_expires_at"`
+	HealthDurationMinutes            int                        `json:"health_duration_minutes,omitempty"`
+	ModelMapping                     map[string]string          `json:"model_mapping"`
 }
 
 func DefaultAccountRefillConfig() AccountRefillConfig {
@@ -179,6 +180,9 @@ func (c AccountRefillConfig) Validate() error {
 		return errors.New("结束时间格式应为 HH:mm，限定时段的开始和结束不能相同")
 	}
 	d := c.Delivery
+	if err := d.IPv6Rotation.validate(); err != nil {
+		return err
+	}
 	if d.SameAccountRetryCount != nil && (*d.SameAccountRetryCount < 0 || *d.SameAccountRetryCount > maxPoolModeRetryCount) {
 		return errors.New("同账号重试次数须为 0–10")
 	}

@@ -15,6 +15,7 @@ export interface Supplier558669View {
 }
 
 export interface RefillDeliveryConfig {
+  ipv6_rotation?: { enabled: boolean; interval_minutes: number; proxy_mode: string }
   ws_mode: string
   proxy_mode: string
   proxy_id: number | null

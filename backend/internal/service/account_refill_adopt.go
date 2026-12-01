@@ -137,7 +137,14 @@ func (s *adminServiceImpl) AdoptRefillAccount(ctx context.Context, id int64, inp
 		if err = s.accountRepo.SetSchedulable(txctx, id, false); err != nil {
 			return nil, err
 		}
-		return s.accountRepo.GetByID(txctx, id)
+		updated, err := s.accountRepo.GetByID(txctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.scheduleAccountIPv6Rotation(txctx, updated, input.IPv6Rotation); err != nil {
+			return nil, err
+		}
+		return updated, nil
 	})
 }
 

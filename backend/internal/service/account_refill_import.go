@@ -15,6 +15,9 @@ func (s *AccountRefillService) refillDeliveryInput(ctx context.Context, j *Accou
 // Such input must never pass through the normal account activation path.
 func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *AccountRefillJob, delivery *RefillDelivery, allowExpired bool) (*CreateAccountInput, error) {
 	pushTime := time.Now()
+	if err := j.DeliveryConfig.IPv6Rotation.validate(); err != nil {
+		return nil, err
+	}
 	healthDuration := j.DeliveryConfig.ExpiryMode == "health_duration"
 	if healthDuration && (j.DeliveryConfig.HealthDurationMinutes < 1 || j.DeliveryConfig.HealthDurationMinutes > 525600) {
 		return nil, errors.New("健康时长须为 1–525600 的整数分钟")
@@ -129,6 +132,9 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 		GroupIDs:       j.DeliveryGroupIDs, Concurrency: j.Concurrency, Priority: j.DeliveryConfig.Priority, RateMultiplier: &j.DeliveryConfig.RateMultiplier, LoadFactor: load,
 		ExpiresAt: deadline, AutoPauseOnExpired: &autoPause, ProxyID: proxyID, InitiallyInactive: true, SkipDefaultGroupBind: true}
 
+	if !allowExpired {
+		input.IPv6Rotation = j.DeliveryConfig.IPv6Rotation
+	}
 	return input, nil
 }
 

@@ -45,6 +45,33 @@ async function openProgress() {
 describe('AccountRefillModal', () => {
  beforeEach(() => { sessionStorage.clear(); vi.useFakeTimers(); vi.resetAllMocks(); getImportThreshold.mockResolvedValue(99); get.mockResolvedValue(response()); save.mockImplementation(async (cfg) => ({ ...response(2), config: cfg })); check.mockResolvedValue(response()); manual.mockResolvedValue(response()) })
  afterEach(() => vi.useRealTimers())
+ it('saves recurring IPv6 settings, validates the interval and restores them', async () => {
+  let w = await open()
+  expect(w.get<HTMLInputElement>('[data-testid="refill-ipv6-rotation-enabled"]').element.checked).toBe(false)
+  await w.get('[data-testid="refill-ipv6-rotation-enabled"]').setValue(true)
+  expect(w.get<HTMLInputElement>('[data-testid="refill-ipv6-rotation-interval"]').element.value).toBe('20')
+  for (const value of [0, 1.5, 10081]) {
+   await w.get('[data-testid="refill-ipv6-rotation-interval"]').setValue(value)
+   await w.get('form').trigger('submit'); await flushPromises()
+   expect(save).not.toHaveBeenCalled()
+  }
+  await w.get('[data-testid="refill-ipv6-rotation-interval"]').setValue(30)
+  await w.get('[data-testid="refill-ipv6-rotation-pool"]').setValue('ovh_ipv6_next')
+  await w.get('form').trigger('submit'); await flushPromises()
+  const savedConfig = save.mock.calls[0]![0]
+  expect(savedConfig.delivery.ipv6_rotation).toEqual({ enabled: true, interval_minutes: 30, proxy_mode: 'ovh_ipv6_next' })
+  w.unmount()
+  get.mockResolvedValue({ ...response(2), config: savedConfig })
+  w = await open()
+  expect(w.get<HTMLInputElement>('[data-testid="refill-ipv6-rotation-interval"]').element.value).toBe('30')
+  expect(w.get<HTMLSelectElement>('[data-testid="refill-ipv6-rotation-pool"]').element.value).toBe('ovh_ipv6_next')
+  await w.findAll('nav button').find(b => b.text() === 'accountRefill.manual')!.trigger('click')
+  expect(w.get('[data-testid="refill-manual-ipv6-rotation"]').text()).toBe('accountRefill.ipv6RotationSummary')
+  await w.get('[data-testid="refill-ipv6-rotation-enabled"]').setValue(false)
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(save.mock.calls.at(-1)![0].delivery.ipv6_rotation.enabled).toBe(false)
+  w.unmount()
+ })
  it('saves an emergency limit, restores the saved value and allows turning it off', async () => {
   let w = await open()
   expect(w.get<HTMLInputElement>('[data-testid="refill-emergency-enabled"]').element.checked).toBe(false)

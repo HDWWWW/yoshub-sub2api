@@ -77,6 +77,11 @@ func (s *AccountRefillService) Start() {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		s.runAccountIPv6Rotations(ctx)
+	}()
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
 		s.runRefillCalendarSync(ctx)
 	}()
 	s.wg.Add(1)
@@ -282,6 +287,9 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			return errors.New("配置已被其他页面修改，请刷新后再保存")
 		}
 		// Older clients omit this optional setting when saving unrelated changes.
+		if c.Delivery.IPv6Rotation == nil {
+			c.Delivery.IPv6Rotation = state.Config.Delivery.IPv6Rotation
+		}
 		if c.Notifications.MuzeRemaining == nil {
 			c.Notifications.MuzeRemaining = state.Config.Notifications.MuzeRemaining
 		}
@@ -1126,7 +1134,7 @@ func (s *AccountRefillService) importDelivery(ctx context.Context, token string,
 			input.ProxyMode = j.DeliveryConfig.ProxyMode
 			account, err = creator.CreateAccountWithProxySelection(ovhipv6.ForRefillRule(ctx, j.GroupID), input)
 		} else {
-			account, err = s.admin.CreateAccount(ctx, input)
+			account, err = s.admin.CreateAccount(ovhipv6.ForRefillRule(ctx, j.GroupID), input)
 		}
 		if err != nil {
 			return err
