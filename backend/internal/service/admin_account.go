@@ -62,6 +62,9 @@ func (s *adminServiceImpl) GetAccount(ctx context.Context, id int64) (*Account, 
 			return nil, fmt.Errorf("load account proxy IPv6 binding: %w", err)
 		}
 	}
+	if err := s.attachAccountIPv6Rotation(ctx, account); err != nil {
+		return nil, err
+	}
 	return account, nil
 }
 
@@ -669,6 +672,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 }
 
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
+	if input.IPv6Rotation != nil {
+		return s.updateAccountIPv6Rotation(ctx, id, input)
+	}
 	if input.PrivacyEnabled != nil {
 		ctx = context.WithValue(ctx, openAIPrivacyPreferenceWriteKey{}, *input.PrivacyEnabled)
 	}

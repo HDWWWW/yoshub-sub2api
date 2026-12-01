@@ -22,6 +22,7 @@ import (
 )
 
 type Account struct {
+	IPv6Rotation            *AccountIPv6RotationState `json:"-"` // Admin detail only; not scheduler state.
 	ID                      int64
 	Name                    string
 	Notes                   *string

@@ -14,9 +14,22 @@ func (r *accountRepository) ScheduleAccountIPv6Rotation(ctx context.Context, job
 		return errors.New("IPv6 rotation scheduling requires an account transaction")
 	}
 	_, err := r.accountTransactionScope(ctx).sql.ExecContext(ctx, `INSERT INTO account_ipv6_rotations
-		(account_id,rule_id,proxy_mode,interval_minutes,proxy_id,next_attempt_at)
-		VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(account_id) DO NOTHING`,
-		job.AccountID, job.RuleID, job.ProxyMode, job.IntervalMinutes, job.ProxyID, job.NextAttemptAt)
+		(account_id,rule_id,proxy_mode,interval_minutes,proxy_id,next_attempt_at,source_pool)
+		VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(account_id) DO NOTHING`,
+		job.AccountID, job.RuleID, job.ProxyMode, job.IntervalMinutes, job.ProxyID, job.NextAttemptAt, job.SourcePool)
+	return err
+}
+
+func (r *accountRepository) ConfigureAccountIPv6Rotation(ctx context.Context, job service.AccountIPv6Rotation) error {
+	if dbent.TxFromContext(ctx) == nil {
+		return errors.New("IPv6 rotation configuration requires an account transaction")
+	}
+	_, err := r.accountTransactionScope(ctx).sql.ExecContext(ctx, `INSERT INTO account_ipv6_rotations
+		(account_id,rule_id,proxy_mode,interval_minutes,proxy_id,next_attempt_at,source_pool)
+		VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(account_id) DO UPDATE SET
+		rule_id=EXCLUDED.rule_id,proxy_mode=EXCLUDED.proxy_mode,interval_minutes=EXCLUDED.interval_minutes,
+		proxy_id=EXCLUDED.proxy_id,next_attempt_at=EXCLUDED.next_attempt_at,source_pool=EXCLUDED.source_pool,
+		last_error=''`, job.AccountID, job.RuleID, job.ProxyMode, job.IntervalMinutes, job.ProxyID, job.NextAttemptAt, job.SourcePool)
 	return err
 }
 
@@ -53,8 +66,16 @@ func (r *accountRepository) GetAccountIPv6RotationForUpdate(ctx context.Context,
 	if dbent.TxFromContext(ctx) == nil {
 		return nil, errors.New("IPv6 rotation requires an account transaction")
 	}
-	rows, err := r.accountTransactionScope(ctx).sql.QueryContext(ctx, `SELECT account_id,rule_id,proxy_mode,interval_minutes,proxy_id,next_attempt_at
-		FROM account_ipv6_rotations WHERE account_id=$1 FOR UPDATE`, id)
+	return r.getAccountIPv6Rotation(ctx, id, " FOR UPDATE")
+}
+
+func (r *accountRepository) GetAccountIPv6Rotation(ctx context.Context, id int64) (*service.AccountIPv6Rotation, error) {
+	return r.getAccountIPv6Rotation(ctx, id, "")
+}
+
+func (r *accountRepository) getAccountIPv6Rotation(ctx context.Context, id int64, lock string) (*service.AccountIPv6Rotation, error) {
+	rows, err := r.accountTransactionScope(ctx).sql.QueryContext(ctx, `SELECT account_id,rule_id,proxy_mode,interval_minutes,proxy_id,next_attempt_at,source_pool
+		FROM account_ipv6_rotations WHERE account_id=$1`+lock, id)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +84,7 @@ func (r *accountRepository) GetAccountIPv6RotationForUpdate(ctx context.Context,
 		return nil, rows.Err()
 	}
 	job := &service.AccountIPv6Rotation{}
-	err = rows.Scan(&job.AccountID, &job.RuleID, &job.ProxyMode, &job.IntervalMinutes, &job.ProxyID, &job.NextAttemptAt)
+	err = rows.Scan(&job.AccountID, &job.RuleID, &job.ProxyMode, &job.IntervalMinutes, &job.ProxyID, &job.NextAttemptAt, &job.SourcePool)
 	return job, err
 }
 

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ovhipv6"
 )
 
@@ -22,14 +24,19 @@ func (c *AccountIPv6RotationConfig) validate() error {
 		return nil
 	}
 	if c.IntervalMinutes < 1 || c.IntervalMinutes > 10080 {
-		return errors.New("IPv6 自动切换间隔须为 1–10080 的整数分钟")
+		return infraerrors.BadRequest("IPV6_ROTATION_INVALID", "IPv6 自动切换间隔须为 1–10080 的整数分钟")
 	}
 	switch c.ProxyMode {
-	case "ovh_ipv6", "ovh_ipv6_backup", "ovh_ipv6_next":
+	case "ovh_ipv6", "ovh_ipv6_backup", "ovh_ipv6_next", "ovh_ipv6_same_pool":
 		return nil
 	default:
-		return errors.New("IPv6 自动切换须选择主池、备用池或主备轮转")
+		return infraerrors.BadRequest("IPV6_ROTATION_INVALID", "IPv6 自动切换须选择主池、备用池、主备轮转或跟随初始 IP 池")
 	}
+}
+
+type AccountIPv6RotationState struct {
+	AccountIPv6RotationConfig
+	SourcePool string `json:"source_pool,omitempty"`
 }
 
 type AccountIPv6Rotation struct {
@@ -37,12 +44,15 @@ type AccountIPv6Rotation struct {
 	RuleID          int64
 	ProxyID         int64 // Zero means the account was delivered with a direct connection.
 	ProxyMode       string
+	SourcePool      string
 	IntervalMinutes int
 	NextAttemptAt   time.Time
 }
 
 type accountIPv6RotationRepository interface {
 	ScheduleAccountIPv6Rotation(context.Context, AccountIPv6Rotation) error
+	ConfigureAccountIPv6Rotation(context.Context, AccountIPv6Rotation) error
+	GetAccountIPv6Rotation(context.Context, int64) (*AccountIPv6Rotation, error)
 	ListDueAccountIPv6Rotations(context.Context, time.Time, int) ([]int64, error)
 	GetAccountIPv6RotationForUpdate(context.Context, int64) (*AccountIPv6Rotation, error)
 	CompleteAccountIPv6Rotation(context.Context, int64, int64, time.Time, time.Time) error
@@ -69,11 +79,110 @@ func (s *adminServiceImpl) scheduleAccountIPv6Rotation(ctx context.Context, a *A
 	if !ok || dbent.TxFromContext(ctx) == nil {
 		return errors.New("IPv6 自动切换存储不可用")
 	}
+	pool, err := s.accountIPv6RotationSourcePool(ctx, a, c)
+	if err != nil {
+		return err
+	}
 	return repo.ScheduleAccountIPv6Rotation(ctx, AccountIPv6Rotation{
 		AccountID: a.ID, RuleID: ruleID, ProxyID: rotationProxyID(a),
-		ProxyMode: c.ProxyMode, IntervalMinutes: c.IntervalMinutes,
+		ProxyMode: c.ProxyMode, SourcePool: pool, IntervalMinutes: c.IntervalMinutes,
 		NextAttemptAt: time.Now().Add(time.Duration(c.IntervalMinutes) * time.Minute),
 	})
+}
+
+func (s *adminServiceImpl) accountIPv6RotationSourcePool(ctx context.Context, a *Account, c *AccountIPv6RotationConfig) (string, error) {
+	if c.ProxyMode != "ovh_ipv6_same_pool" {
+		return "", nil
+	}
+	lookup, ok := s.proxyRepo.(interface {
+		ManagedIPv6Details(context.Context, []int64) (map[int64]ManagedIPv6Binding, error)
+	})
+	if ok && a.ProxyID != nil {
+		details, err := lookup.ManagedIPv6Details(ctx, []int64{*a.ProxyID})
+		if err != nil {
+			return "", err
+		}
+		if detail, found := details[*a.ProxyID]; found && (detail.Pool == "primary" || detail.Pool == "backup") && detail.State == "bound" {
+			return detail.Pool, nil
+		}
+	}
+	return "", infraerrors.BadRequest("IPV6_ROTATION_POOL_REQUIRED", "跟随初始 IP 池需要账号绑定主池或备用池的独占 IPv6，请先选择领取 IPv6")
+}
+
+// Only account detail reads load the timer; scheduler and list queries stay unchanged.
+func (s *adminServiceImpl) attachAccountIPv6Rotation(ctx context.Context, a *Account) error {
+	if a == nil || !a.IsOpenAIOAuth() || a.IsShadow() {
+		return nil
+	}
+	repo, ok := s.accountRepo.(accountIPv6RotationRepository)
+	if !ok {
+		return nil
+	}
+	job, err := repo.GetAccountIPv6Rotation(ctx, a.ID)
+	if err != nil {
+		return err
+	}
+	a.IPv6Rotation = &AccountIPv6RotationState{AccountIPv6RotationConfig: AccountIPv6RotationConfig{IntervalMinutes: 20, ProxyMode: "ovh_ipv6_same_pool"}}
+	if job != nil && job.ProxyID == rotationProxyID(a) {
+		a.IPv6Rotation = &AccountIPv6RotationState{AccountIPv6RotationConfig: AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: job.IntervalMinutes, ProxyMode: job.ProxyMode}, SourcePool: job.SourcePool}
+	}
+	return nil
+}
+
+// Apply explicit edits atomically with proxy changes. Omitted policy fields and
+// identical saves never restart a timer; changing the proxy while keeping the
+// switch enabled starts a new interval using the newly saved binding.
+func (s *adminServiceImpl) updateAccountIPv6Rotation(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
+	if adminaccess.RestrictedFromContext(ctx) != nil {
+		return nil, infraerrors.Forbidden("IPV6_ROTATION_FORBIDDEN", "自动切换 IPv6 仅限完整管理员设置")
+	}
+	if err := input.IPv6Rotation.validate(); err != nil {
+		return nil, err
+	}
+	repo, ok := s.accountRepo.(accountIPv6RotationRepository)
+	if !ok {
+		return nil, errors.New("IPv6 自动切换存储不可用")
+	}
+	run := func(txctx context.Context) (*Account, error) {
+		safe := *input
+		safe.IPv6Rotation = nil
+		a, err := s.UpdateAccount(txctx, id, &safe)
+		if err != nil {
+			return nil, err
+		}
+		c := input.IPv6Rotation
+		if c.Enabled && (!a.IsOpenAIOAuth() || a.IsShadow()) {
+			return nil, infraerrors.BadRequest("IPV6_ROTATION_ACCOUNT", "自动切换 IPv6 仅支持非影子 OpenAI OAuth 账号")
+		}
+		job, err := repo.GetAccountIPv6RotationForUpdate(txctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !c.Enabled {
+			err = repo.DeleteAccountIPv6Rotation(txctx, id)
+		} else if job == nil || job.ProxyID != rotationProxyID(a) || job.ProxyMode != c.ProxyMode || job.IntervalMinutes != c.IntervalMinutes {
+			pool, poolErr := s.accountIPv6RotationSourcePool(txctx, a, c)
+			if poolErr != nil {
+				return nil, poolErr
+			}
+			var ruleID int64
+			if job != nil {
+				ruleID = job.RuleID
+				if job.ProxyMode == c.ProxyMode && job.ProxyID == rotationProxyID(a) {
+					pool = job.SourcePool
+				}
+			}
+			err = repo.ConfigureAccountIPv6Rotation(txctx, AccountIPv6Rotation{AccountID: id, RuleID: ruleID, ProxyID: rotationProxyID(a), ProxyMode: c.ProxyMode, SourcePool: pool, IntervalMinutes: c.IntervalMinutes, NextAttemptAt: time.Now().Add(time.Duration(c.IntervalMinutes) * time.Minute)})
+		}
+		if err != nil {
+			return nil, err
+		}
+		return a, s.attachAccountIPv6Rotation(txctx, a)
+	}
+	if dbent.TxFromContext(ctx) != nil {
+		return run(ctx)
+	}
+	return s.scopedAdminTransaction(ctx, id, false, run)
 }
 
 func rotationProxyID(a *Account) int64 {
@@ -117,7 +226,25 @@ func (s *adminServiceImpl) RotateRefillAccountIPv6(ctx context.Context, id int64
 		if err := c.validate(); err != nil {
 			return nil, err
 		}
-		updated, err := s.UpdateAccount(ovhipv6.ForRefillRule(txctx, job.RuleID), id, &UpdateAccountInput{ProxyMode: job.ProxyMode})
+		allocationCtx := ovhipv6.AccountRotation(txctx)
+		if job.RuleID > 0 {
+			allocationCtx = ovhipv6.ForRefillRule(allocationCtx, job.RuleID)
+		}
+		input := &UpdateAccountInput{ProxyMode: job.ProxyMode}
+		if job.ProxyMode == "ovh_ipv6_same_pool" {
+			allocator, ok := s.proxyRepo.(interface {
+				SelectAccountIPv6RotationProxy(context.Context, string) (int64, error)
+			})
+			if !ok {
+				return nil, errors.New("IPv6 同池分配不可用")
+			}
+			proxyID, err := allocator.SelectAccountIPv6RotationProxy(allocationCtx, job.SourcePool)
+			if err != nil {
+				return nil, err
+			}
+			input = &UpdateAccountInput{ProxyID: &proxyID}
+		}
+		updated, err := s.UpdateAccount(allocationCtx, id, input)
 		if err != nil {
 			return nil, err
 		}

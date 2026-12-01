@@ -1,4 +1,5 @@
 import { apiClient } from '../client'
+import type { AccountIPv6RotationConfig } from '@/types'
 
 export type RefillProvider = '1208' | 'muze' | '558669'
 export interface RefillCatalog {
@@ -15,7 +16,7 @@ export interface Supplier558669View {
 }
 
 export interface RefillDeliveryConfig {
-  ipv6_rotation?: { enabled: boolean; interval_minutes: number; proxy_mode: string }
+  ipv6_rotation?: AccountIPv6RotationConfig
   ws_mode: string
   proxy_mode: string
   proxy_id: number | null

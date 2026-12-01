@@ -1280,7 +1280,14 @@ export interface GrokModelDiagnostics {
   mappings: GrokModelDiagnosticItem[]
 }
 
+export interface AccountIPv6RotationConfig {
+  enabled: boolean
+  interval_minutes: number
+  proxy_mode: string
+}
+
 export interface Account {
+  ipv6_rotation?: AccountIPv6RotationConfig & { source_pool?: 'primary' | 'backup' }
   id: number
   name: string
   notes?: string | null
@@ -1647,6 +1654,7 @@ export interface CreateAccountRequest {
 }
 
 export interface UpdateAccountRequest {
+  ipv6_rotation?: AccountIPv6RotationConfig
 	health_duration_minutes?: number
 	yoshub_priority_mode?: 'manual' | 'auto'
   name?: string

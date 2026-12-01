@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ovhipv6"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,12 +90,24 @@ func TestRefillIPv6RotationValidationAndOrderSnapshot(t *testing.T) {
 	require.ErrorContains(t, c.Validate(), "主池")
 	c.Delivery.IPv6Rotation.Enabled = false
 	require.NoError(t, c.Validate(), "disabled policy does not allocate")
+	c.Delivery.IPv6Rotation.Enabled = true
+	c.Delivery.IPv6Rotation.ProxyMode = "ovh_ipv6_same_pool"
+	for _, initial := range []string{"direct", "random", "specified"} {
+		c.Delivery.ProxyMode = initial
+		require.Error(t, c.Validate(), "same-pool mode must require an initial managed IPv6")
+	}
+	for _, initial := range []string{"ovh_ipv6", "ovh_ipv6_backup", "ovh_ipv6_next"} {
+		c.Delivery.ProxyMode = initial
+		require.NoError(t, c.Validate())
+	}
 
 	for _, entry := range []string{"automatic", "manual", "daily"} {
 		t.Run(entry, func(t *testing.T) {
 			s, store, provider, _ := refillHarness(t)
+			s.proxies = &refillIPv6Proxies{status: ovhipv6.Status{Configured: true, Available: true, Enabled: true}}
 			store.mutate(t, func(v *accountRefillState) {
-				v.Config.Delivery.IPv6Rotation = &AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: 20, ProxyMode: "ovh_ipv6_backup"}
+				v.Config.Delivery.ProxyMode = "ovh_ipv6_next"
+				v.Config.Delivery.IPv6Rotation = &AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: 20, ProxyMode: "ovh_ipv6_same_pool"}
 			})
 			ctx := context.Background()
 			switch entry {
@@ -119,7 +132,7 @@ func TestRefillIPv6RotationValidationAndOrderSnapshot(t *testing.T) {
 				job.Provider = supplier
 				input, err := s.refillDeliveryInput(ctx, &job, delivery)
 				require.NoError(t, err)
-				require.Equal(t, &AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: 20, ProxyMode: "ovh_ipv6_backup"}, input.IPv6Rotation)
+				require.Equal(t, &AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: 20, ProxyMode: "ovh_ipv6_same_pool"}, input.IPv6Rotation)
 				historical, err := s.buildRefillDeliveryInput(ctx, &job, delivery, true)
 				require.NoError(t, err)
 				require.Nil(t, historical.IPv6Rotation, "expired reconciliation must not create a new timer")

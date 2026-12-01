@@ -183,6 +183,9 @@ func (c AccountRefillConfig) Validate() error {
 	if err := d.IPv6Rotation.validate(); err != nil {
 		return err
 	}
+	if d.IPv6Rotation != nil && d.IPv6Rotation.Enabled && d.IPv6Rotation.ProxyMode == "ovh_ipv6_same_pool" && !slices.Contains([]string{"ovh_ipv6", "ovh_ipv6_backup", "ovh_ipv6_next"}, d.ProxyMode) {
+		return errors.New("跟随初始 IP 池时，首次代理方式须选择从主池、备用池或主备轮转领取 IPv6")
+	}
 	if d.SameAccountRetryCount != nil && (*d.SameAccountRetryCount < 0 || *d.SameAccountRetryCount > maxPoolModeRetryCount) {
 		return errors.New("同账号重试次数须为 0–10")
 	}

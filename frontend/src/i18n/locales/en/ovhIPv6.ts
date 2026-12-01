@@ -29,7 +29,7 @@ export default {
   managedHint: 'This IPv6 is managed with its account and permanently retired when the account is deleted or its proxy is changed.',
   fixedBindingLimit: 'Account limit: 1 (fixed)',
   manualBindingOnly: 'Only change binding limits for manually imported proxies',
-  mode: { ovh_ipv6_next: 'Alternate pools for each dedicated IPv6', ovh_ipv6_backup: 'Allocate a dedicated IPv6 from standby', ovh_ipv6: 'Allocate a dedicated IPv6 from primary', random: 'Select a random proxy', least_used: 'Select the least-used manual proxy' },
+  mode: { ovh_ipv6_same_pool: 'Follow the initial IP pool', ovh_ipv6_next: 'Alternate pools for each dedicated IPv6', ovh_ipv6_backup: 'Allocate a dedicated IPv6 from standby', ovh_ipv6: 'Allocate a dedicated IPv6 from primary', random: 'Select a random proxy', least_used: 'Select the least-used manual proxy' },
   allocateOnSave: 'Allocate a new dedicated IPv6 when saving. Allocation failures are reported.',
   oauthTiming: 'Automatic allocation happens when saving the account. For a fixed authorization or validation egress, first add a reserved IPv6 to the IP pool and select it here.',
   reserved: 'Awaiting assignment',

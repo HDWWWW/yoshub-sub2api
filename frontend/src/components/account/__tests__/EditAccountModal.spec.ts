@@ -67,6 +67,68 @@ vi.mock('vue-i18n', async () => {
 import EditAccountModal from '../EditAccountModal.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 
+describe('account IPv6 rotation editing', () => {
+  beforeEach(() => {
+    authIsSimpleMode.value = true
+    updateAccountMock.mockReset().mockResolvedValue(buildOpenAIOAuthParentAccount())
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+  })
+
+  it('enables same-pool rotation, validates minutes and restores saved settings', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    const wrapper = mountModal(account)
+    const toggle = wrapper.get<HTMLInputElement>('[data-testid="account-ipv6-rotation-enabled"]')
+    expect(toggle.element.checked).toBe(false)
+    await toggle.setValue(true)
+    const pool = wrapper.get<HTMLSelectElement>('[data-testid="account-ipv6-rotation-pool"]')
+    expect(pool.element.value).toBe('ovh_ipv6_same_pool')
+    expect(pool.findAll('option').map(option => option.element.value)).toEqual(['ovh_ipv6', 'ovh_ipv6_backup', 'ovh_ipv6_next', 'ovh_ipv6_same_pool'])
+    for (const minutes of [0, 1.5, 10081]) {
+      await wrapper.get('[data-testid="account-ipv6-rotation-interval"]').setValue(minutes)
+      await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+      expect(updateAccountMock).not.toHaveBeenCalled()
+    }
+    await wrapper.get('[data-testid="account-ipv6-rotation-interval"]').setValue(37)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const saved = updateAccountMock.mock.calls[0]![1].ipv6_rotation
+    expect(saved).toEqual({ enabled: true, interval_minutes: 37, proxy_mode: 'ovh_ipv6_same_pool' })
+    await wrapper.setProps({ account: { ...account, ipv6_rotation: saved } })
+    expect(toggle.element.checked).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="account-ipv6-rotation-interval"]').element.value).toBe('37')
+    expect(account.ipv6_rotation).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('omits unchanged policy, preserves rotation during a manual IP change and can disable it', async () => {
+    const config = { enabled: true, interval_minutes: 20, proxy_mode: 'ovh_ipv6_same_pool' }
+    const account = { ...buildOpenAIOAuthParentAccount(), ipv6_rotation: { ...config, source_pool: 'backup' } }
+    const wrapper = mountModal(account, false, true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0]![1]).not.toHaveProperty('ipv6_rotation')
+    await wrapper.get('.select-trigger').trigger('click')
+    await wrapper.get('[data-proxy-mode="ovh_ipv6"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls.at(-1)![1]).toMatchObject({ proxy_mode: 'ovh_ipv6', ipv6_rotation: config })
+    await wrapper.get('[data-testid="account-ipv6-rotation-enabled"]').setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls.at(-1)![1].ipv6_rotation).toEqual({ ...config, enabled: false })
+    expect(account.ipv6_rotation.enabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('hides rotation for API keys and shadow accounts', () => {
+    for (const account of [buildAccount(), buildOpenAISparkShadowAccount()]) {
+      const wrapper = mountModal(account)
+      expect(wrapper.find('[data-testid="account-ipv6-rotation-enabled"]').exists()).toBe(false)
+      wrapper.unmount()
+    }
+  })
+})
+
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
   props: {

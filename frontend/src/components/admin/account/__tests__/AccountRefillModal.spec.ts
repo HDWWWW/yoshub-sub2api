@@ -45,6 +45,21 @@ async function openProgress() {
 describe('AccountRefillModal', () => {
  beforeEach(() => { sessionStorage.clear(); vi.useFakeTimers(); vi.resetAllMocks(); getImportThreshold.mockResolvedValue(99); get.mockResolvedValue(response()); save.mockImplementation(async (cfg) => ({ ...response(2), config: cfg })); check.mockResolvedValue(response()); manual.mockResolvedValue(response()) })
  afterEach(() => vi.useRealTimers())
+ it('offers same-pool rotation and requires an IPv6 pool for initial delivery', async () => {
+  const w = await open()
+  await w.get('[data-testid="refill-ipv6-rotation-enabled"]').setValue(true)
+  const pool = w.get<HTMLSelectElement>('[data-testid="refill-ipv6-rotation-pool"]')
+  expect(pool.findAll('option').map(option => option.element.value)).toContain('ovh_ipv6_same_pool')
+  await pool.setValue('ovh_ipv6_same_pool')
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(save).not.toHaveBeenCalled()
+  expect(showError).toHaveBeenCalledWith('accountRefill.ipv6RotationInitialRequired')
+  await w.get('[data-testid="refill-proxy-mode"]').setValue('ovh_ipv6_next')
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(save.mock.calls[0]![0].delivery).toMatchObject({ proxy_mode: 'ovh_ipv6_next', ipv6_rotation: { enabled: true, interval_minutes: 20, proxy_mode: 'ovh_ipv6_same_pool' } })
+  expect(w.get<HTMLSelectElement>('[data-testid="refill-ipv6-rotation-pool"]').element.value).toBe('ovh_ipv6_same_pool')
+  w.unmount()
+ })
  it('saves recurring IPv6 settings, validates the interval and restores them', async () => {
   let w = await open()
   expect(w.get<HTMLInputElement>('[data-testid="refill-ipv6-rotation-enabled"]').element.checked).toBe(false)

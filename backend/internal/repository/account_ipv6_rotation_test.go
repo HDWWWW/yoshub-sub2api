@@ -13,6 +13,7 @@ import (
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ovhipv6"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,10 @@ func rotationFixture(t *testing.T) (*sql.DB, *proxyRepository, *ovhTestHost, *ac
 	t.Helper()
 	db, proxies, host := ovhRepoFixtureWithAccountSchema(t, true)
 	migration, err := os.ReadFile(filepath.Join("..", "..", "migrations", "266_account_ipv6_rotation.sql"))
+	require.NoError(t, err)
+	_, err = db.Exec(string(migration))
+	require.NoError(t, err)
+	migration, err = os.ReadFile(filepath.Join("..", "..", "migrations", "267_account_ipv6_rotation_same_pool.sql"))
 	require.NoError(t, err)
 	_, err = db.Exec(string(migration))
 	require.NoError(t, err)
@@ -271,4 +276,193 @@ func TestAccountIPv6RotationDueScanSkipsExpiredSupplierLeaseAndResumesRenewal(t 
 	ids, err = accounts.ListDueAccountIPv6Rotations(ctx, due, 100)
 	require.NoError(t, err)
 	require.Equal(t, []int64{a.ID}, ids)
+}
+
+func TestAccountIPv6RotationSamePoolFollowsActualInitialAllocation(t *testing.T) {
+	for _, initialMode := range []string{"ovh_ipv6", "ovh_ipv6_backup", "ovh_ipv6_next"} {
+		t.Run(initialMode, func(t *testing.T) {
+			db, proxies, primary, accounts, admin := rotationFixture(t)
+			var backup *ovhTestHost
+			proxies.ipv6Backup, backup = newTestPoolHost(t, "2001:db8:2::/64", 11980)
+			ctx := ovhipv6.ForRefillRule(context.Background(), 17)
+			_, err := proxies.SetOVHIPv6(ovhipv6.WithPool(ctx, ovhipv6.Backup), true)
+			require.NoError(t, err)
+			// Primary's random-allocation toggle is deliberately off.
+			// Alternating deliveries must remember each account's actual pool,
+			// without advancing the rule's cursor during subsequent same-pool swaps.
+			for i := range 2 {
+				a, err := admin.CreateAccount(ctx, &service.CreateAccountInput{
+					Name: "same pool", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+					Credentials: map[string]any{}, Extra: map[string]any{}, Concurrency: 1,
+					SkipDefaultGroupBind: true, ProxyMode: initialMode,
+					IPv6Rotation: &service.AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: 20, ProxyMode: "ovh_ipv6_same_pool"},
+				})
+				require.NoError(t, err)
+				pool := "primary"
+				if initialMode == "ovh_ipv6_backup" || (initialMode == "ovh_ipv6_next" && i == 1) {
+					pool = "backup"
+				}
+				job, err := accounts.GetAccountIPv6Rotation(ctx, a.ID)
+				require.NoError(t, err)
+				require.Equal(t, pool, job.SourcePool)
+				for range 2 {
+					oldProxy := *a.ProxyID
+					ok, err := admin.(ipv6RotationAdmin).RotateRefillAccountIPv6(ctx, a.ID, rotationDue(t, db, a.ID))
+					require.NoError(t, err)
+					require.True(t, ok)
+					a, err = accounts.GetByID(ctx, a.ID)
+					require.NoError(t, err)
+					require.NotEqual(t, oldProxy, *a.ProxyID)
+					details, err := proxies.ManagedIPv6Details(ctx, []int64{oldProxy, *a.ProxyID})
+					require.NoError(t, err)
+					require.Equal(t, pool, details[*a.ProxyID].Pool)
+					require.Equal(t, "retiring", details[oldProxy].State)
+				}
+			}
+			switch initialMode {
+			case "ovh_ipv6":
+				require.Equal(t, 6, primary.issued)
+				require.Zero(t, backup.issued)
+			case "ovh_ipv6_backup":
+				require.Equal(t, 6, backup.issued)
+				require.Zero(t, primary.issued)
+			case "ovh_ipv6_next":
+				require.Equal(t, 3, primary.issued)
+				require.Equal(t, 3, backup.issued)
+				var next string
+				require.NoError(t, db.QueryRow("SELECT next_pool FROM yoshub_ovh_ipv6_pool_rotation WHERE rule_id=17").Scan(&next))
+				require.Equal(t, "primary", next)
+			}
+		})
+	}
+}
+
+func TestAccountIPv6RotationEditLifecycleAndStrictPoolFailure(t *testing.T) {
+	db, proxies, primary, accounts, admin := rotationFixture(t)
+	var backup *ovhTestHost
+	proxies.ipv6Backup, backup = newTestPoolHost(t, "2001:db8:2::/64", 11980)
+	ctx := ovhipv6.AccountEdit(context.Background())
+	backupCtx := ovhipv6.WithPool(ctx, ovhipv6.Backup)
+	_, err := proxies.SetOVHIPv6(backupCtx, true)
+	require.NoError(t, err)
+	a, err := admin.CreateAccount(ctx, &service.CreateAccountInput{
+		Name: "editable", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{}, Extra: map[string]any{}, Concurrency: 1, SkipDefaultGroupBind: true, ProxyMode: "ovh_ipv6_backup",
+	})
+	require.NoError(t, err)
+	c := &service.AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: 20, ProxyMode: "ovh_ipv6_same_pool"}
+	a, err = admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{IPv6Rotation: c})
+	require.NoError(t, err)
+	require.Equal(t, "backup", a.IPv6Rotation.SourcePool)
+	job, err := accounts.GetAccountIPv6Rotation(ctx, a.ID)
+	require.NoError(t, err)
+	require.Zero(t, job.RuleID)
+	due := rotationDue(t, db, a.ID)
+	for _, input := range []*service.UpdateAccountInput{{Name: "ordinary save"}, {IPv6Rotation: c}} {
+		_, err = admin.UpdateAccount(ctx, a.ID, input)
+		require.NoError(t, err)
+		require.Equal(t, due, rotationDue(t, db, a.ID))
+	}
+	read, err := admin.GetAccount(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, c, &read.IPv6Rotation.AccountIPv6RotationConfig)
+	for _, disabled := range []bool{true, false} {
+		_, err = proxies.SetOVHIPv6(backupCtx, !disabled)
+		require.NoError(t, err)
+		backup.mu.Lock()
+		backup.fail = !disabled
+		backup.mu.Unlock()
+		ok, err := admin.(ipv6RotationAdmin).RotateRefillAccountIPv6(ctx, a.ID, due)
+		require.Error(t, err)
+		require.False(t, ok)
+		read, err = accounts.GetByID(ctx, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, *a.ProxyID, *read.ProxyID)
+		require.Equal(t, due, rotationDue(t, db, a.ID))
+		require.Zero(t, primary.issued, "strict same-pool selection must never fall back")
+	}
+	backup.mu.Lock()
+	backup.fail = false
+	backup.mu.Unlock()
+	ok, err := admin.(ipv6RotationAdmin).RotateRefillAccountIPv6(ctx, a.ID, due)
+	require.NoError(t, err)
+	require.True(t, ok)
+	c.IntervalMinutes = 37
+	changedAt := time.Now()
+	a, err = admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{IPv6Rotation: c})
+	require.NoError(t, err)
+	require.WithinDuration(t, changedAt.Add(37*time.Minute), rotationDue(t, db, a.ID), 5*time.Second)
+	require.Equal(t, "backup", a.IPv6Rotation.SourcePool)
+	// Manually selecting a different pool while keeping the switch enabled
+	// saves the new source and restarts one interval atomically.
+	a, err = admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{ProxyMode: "ovh_ipv6", IPv6Rotation: c})
+	require.NoError(t, err)
+	require.Equal(t, "primary", a.IPv6Rotation.SourcePool)
+	oldProxy := *a.ProxyID
+	c.Enabled = false
+	a, err = admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{IPv6Rotation: c})
+	require.NoError(t, err)
+	require.False(t, a.IPv6Rotation.Enabled)
+	require.Equal(t, oldProxy, *a.ProxyID)
+	job, err = accounts.GetAccountIPv6Rotation(ctx, a.ID)
+	require.NoError(t, err)
+	require.Nil(t, job)
+	c.Enabled = true
+	_, err = admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{IPv6Rotation: c})
+	require.NoError(t, err)
+	job, err = accounts.GetAccountIPv6Rotation(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "primary", job.SourcePool)
+	// Invalid same-pool/direct edits cannot partially rename or unbind an account.
+	_, err = admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{Name: "must roll back", ProxyMode: "direct", IPv6Rotation: c})
+	require.ErrorContains(t, err, "独占 IPv6")
+	read, err = accounts.GetByID(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "ordinary save", read.Name)
+	require.Equal(t, oldProxy, *read.ProxyID)
+	_, err = admin.UpdateAccount(adminaccess.WithPrincipal(ctx, &adminaccess.Principal{}), a.ID, &service.UpdateAccountInput{IPv6Rotation: c})
+	require.ErrorContains(t, err, "完整管理员")
+}
+
+func TestAccountIPv6RotationEditRejectsUnsupportedAccountAtomically(t *testing.T) {
+	_, _, _, accounts, admin := rotationFixture(t)
+	ctx := context.Background()
+	a, err := admin.CreateAccount(ctx, &service.CreateAccountInput{
+		Name: "API key", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+		Credentials: map[string]any{}, Extra: map[string]any{}, Concurrency: 1, SkipDefaultGroupBind: true,
+	})
+	require.NoError(t, err)
+	_, err = admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{Name: "must roll back", IPv6Rotation: &service.AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: 20, ProxyMode: "ovh_ipv6"}})
+	require.ErrorContains(t, err, "OAuth")
+	read, err := accounts.GetByID(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "API key", read.Name)
+	job, err := accounts.GetAccountIPv6Rotation(ctx, a.ID)
+	require.NoError(t, err)
+	require.Nil(t, job)
+}
+
+func TestAccountIPv6RotationManualPolicyRetainsAutomaticBackupFallback(t *testing.T) {
+	db, proxies, primary, _, admin := rotationFixture(t)
+	var backup *ovhTestHost
+	proxies.ipv6Backup, backup = newTestPoolHost(t, "2001:db8:2::/64", 11980)
+	ctx := context.Background()
+	a := createRotationAccount(t, admin, "direct")
+	_, err := admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{IPv6Rotation: &service.AccountIPv6RotationConfig{Enabled: false}})
+	require.NoError(t, err)
+	_, err = admin.UpdateAccount(ctx, a.ID, &service.UpdateAccountInput{IPv6Rotation: &service.AccountIPv6RotationConfig{Enabled: true, IntervalMinutes: 20, ProxyMode: "ovh_ipv6_backup"}})
+	require.NoError(t, err)
+	rotator := admin.(ipv6RotationAdmin)
+	ok, err := rotator.RotateRefillAccountIPv6(ctx, a.ID, rotationDue(t, db, a.ID))
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, 1, primary.issued)
+	require.Zero(t, backup.issued)
+	_, err = proxies.SetOVHIPv6(ovhipv6.WithPool(ctx, ovhipv6.Backup), true)
+	require.NoError(t, err)
+	ok, err = rotator.RotateRefillAccountIPv6(ctx, a.ID, rotationDue(t, db, a.ID))
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, 1, primary.issued)
+	require.Equal(t, 1, backup.issued)
 }

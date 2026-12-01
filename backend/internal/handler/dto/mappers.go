@@ -252,6 +252,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		openCodeGoUsage = state
 	}
 	out := &Account{
+		IPv6Rotation:            a.IPv6Rotation,
 		ID:                      a.ID,
 		Name:                    a.Name,
 		Notes:                   a.Notes,

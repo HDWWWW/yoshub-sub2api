@@ -15,12 +15,23 @@ const (
 
 type poolKey struct{}
 type accountEditKey struct{}
+type accountRotationKey struct{}
 type refillRuleKey struct{}
 
 func AccountEdit(ctx context.Context) context.Context {
 	return context.WithValue(ctx, accountEditKey{}, true)
 }
 func IsAccountEdit(ctx context.Context) bool { ok, _ := ctx.Value(accountEditKey{}).(bool); return ok }
+
+// Timed rotations use automatic pool availability rules even when configured
+// from account editing. The manual alternating cursor remains rule ID zero.
+func AccountRotation(ctx context.Context) context.Context {
+	return context.WithValue(AccountEdit(ctx), accountRotationKey{}, true)
+}
+func IsAccountRotation(ctx context.Context) bool {
+	ok, _ := ctx.Value(accountRotationKey{}).(bool)
+	return ok
+}
 
 // The rule that owns the delivery, independent of other group memberships.
 func ForRefillRule(ctx context.Context, groupID int64) context.Context {

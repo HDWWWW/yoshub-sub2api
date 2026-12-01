@@ -29,7 +29,7 @@ export default {
   managedHint: '此 IPv6 随账号自动管理，删除账号或更换代理后永久停用。',
   fixedBindingLimit: '绑定上限：1（固定）',
   manualBindingOnly: '仅调整手动导入代理的绑定上限',
-  mode: { ovh_ipv6_next: '主备轮流领取独占 IPv6', ovh_ipv6_backup: '从备用池领取独占 IPv6', ovh_ipv6: '从主池领取独占 IPv6', random: '随机选择代理', least_used: '选择绑定最少的手动代理' },
+  mode: { ovh_ipv6_same_pool: '跟随初始 IP 池', ovh_ipv6_next: '主备轮流领取独占 IPv6', ovh_ipv6_backup: '从备用池领取独占 IPv6', ovh_ipv6: '从主池领取独占 IPv6', random: '随机选择代理', least_used: '选择绑定最少的手动代理' },
   allocateOnSave: '保存时分配全新独占 IPv6；分配失败将报错。',
   oauthTiming: '自动分配在保存账号时执行。授权和验证如需固定出口，请先在 IP 池添加一个待绑定 IPv6，再选择该地址。',
   reserved: '待绑定',

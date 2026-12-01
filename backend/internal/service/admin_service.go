@@ -449,6 +449,7 @@ type ShadowOptions struct {
 }
 
 type UpdateAccountInput struct {
+	IPv6Rotation           *AccountIPv6RotationConfig
 	SchedulingPriorityMode string
 	HealthDurationMinutes  *int
 	// Internal extension endpoint only; never bound by native account updates.

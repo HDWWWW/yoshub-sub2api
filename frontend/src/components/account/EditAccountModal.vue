@@ -1905,6 +1905,7 @@
         <ProxySelector v-model="form.proxy_id" v-model:proxy-mode="proxyMode" :proxies="editProxies" allow-automatic allow-reserved allow-pool-picker />
         <p v-if="proxyMode === 'ovh_ipv6' || proxyMode === 'ovh_ipv6_backup' || proxyMode === 'ovh_ipv6_next'" class="input-hint">{{ t('ovhIPv6.allocateOnSave') }}</p>
         <p v-else-if="currentManagedIPv6" data-testid="account-managed-ipv6" class="input-hint break-all">{{ t('ovhIPv6.currentBinding', { address: currentManagedIPv6 }) }}</p>
+        <AccountIPv6RotationControl v-if="account.platform === 'openai' && account.type === 'oauth'" v-model="ipv6Rotation" prefix="account" :disabled="submitting" class="mt-3" />
       </div>
 
       <OpenAIPrivacyControl v-if="!isExcelOAuth && account.platform === 'openai' && account.type === 'oauth' && !isSparkShadow" v-model="privacyEnabled" />
@@ -3455,8 +3456,10 @@ import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import OpenAIPrivacyControl from '@/components/account/OpenAIPrivacyControl.vue'
+import AccountIPv6RotationControl from '@/components/account/AccountIPv6RotationControl.vue'
+import { validIPv6Rotation } from '@/utils/accountIPv6Rotation'
 import { accountProxyPayload } from '@/utils/accountProxySelection'
-import type { AccountProxyMode } from '@/types'
+import type { AccountProxyMode, AccountIPv6RotationConfig } from '@/types'
 import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
@@ -4562,6 +4565,7 @@ const mixedChannelWarningMessageText = computed(() => {
 })
 
 const proxyMode = ref<AccountProxyMode>('')
+const ipv6Rotation = ref<AccountIPv6RotationConfig>({ enabled: false, interval_minutes: 20, proxy_mode: 'ovh_ipv6_same_pool' })
 const privacyEnabled = ref(true)
 
 const form = reactive({
@@ -4685,6 +4689,10 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   form.notes = newAccount.notes || ''
   form.proxy_id = newAccount.proxy_id
   proxyMode.value = ''
+  const rotation = newAccount.ipv6_rotation
+  ipv6Rotation.value = rotation
+    ? { enabled: rotation.enabled, interval_minutes: rotation.interval_minutes, proxy_mode: rotation.proxy_mode }
+    : { enabled: false, interval_minutes: 20, proxy_mode: 'ovh_ipv6_same_pool' }
   privacyEnabled.value = newAccount.extra?.openai_privacy_enabled !== false
   form.concurrency = newAccount.concurrency
   form.load_factor = newAccount.load_factor ?? null
@@ -5731,6 +5739,11 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 const handleSubmit = async () => {
   if (!props.account) return
   const accountID = props.account.id
+  const rotationEligible = !isSparkShadow.value && props.account.platform === 'openai' && props.account.type === 'oauth'
+  if (rotationEligible && !validIPv6Rotation(ipv6Rotation.value)) {
+    appStore.showError(t('accountRefill.ipv6RotationInvalid'))
+    return
+  }
 
   if (expiryMode.value === 'duration' && (typeof healthDurationMinutes.value !== 'number' || !Number.isInteger(healthDurationMinutes.value) || healthDurationMinutes.value < 1 || healthDurationMinutes.value > 525600)) {
     appStore.showError(t('admin.accounts.healthDurationInvalid'))
@@ -5750,6 +5763,12 @@ const handleSubmit = async () => {
 	}
 
   const updatePayload: Record<string, unknown> = { ...form }
+  const savedRotation = props.account.ipv6_rotation ?? { enabled: false, interval_minutes: 20, proxy_mode: 'ovh_ipv6_same_pool' }
+  const rotationChanged = (['enabled', 'interval_minutes', 'proxy_mode'] as const).some(key => ipv6Rotation.value[key] !== savedRotation[key])
+  const proxyChanged = Boolean(proxyMode.value) || (form.proxy_id ?? null) !== (props.account.proxy_id ?? null)
+  if (rotationEligible && ((rotationChanged && (ipv6Rotation.value.enabled || savedRotation.enabled)) || (ipv6Rotation.value.enabled && proxyChanged))) {
+    updatePayload.ipv6_rotation = { ...ipv6Rotation.value }
+  }
   if (form.priority !== props.account.priority) updatePayload.yoshub_priority_mode = 'manual'
   try {
     delete updatePayload.proxy_id

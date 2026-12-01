@@ -182,15 +182,7 @@
               </label>
               <div v-if="form.delivery.proxy_mode === 'specified'"><span class="input-label">{{ t('accountRefill.proxy_id') }}</span><ProxySelector :model-value="form.delivery.proxy_id" :proxies="manualProxies" :disabled="busy" @update:model-value="form.delivery.proxy_id = $event; if ($event === null) form.delivery.proxy_mode = 'direct'" /><p class="input-hint">{{ t('ovhIPv6.refillSpecifiedHint') }}</p></div>
               <p v-if="form.delivery.proxy_mode === 'ovh_ipv6_backup' || form.delivery.proxy_mode === 'ovh_ipv6_next'" class="input-hint self-center">{{ t('accountRefill.backupPoolHint') }}</p>
-              <div v-if="form.delivery.ipv6_rotation" class="space-y-3 rounded-lg border border-gray-200 p-3 dark:border-dark-700 sm:col-span-2">
-                <label class="flex items-center gap-2 text-sm"><input v-model="form.delivery.ipv6_rotation.enabled" type="checkbox" data-testid="refill-ipv6-rotation-enabled" />{{ t('accountRefill.ipv6RotationEnabled') }}</label>
-                <div v-if="form.delivery.ipv6_rotation.enabled" class="grid gap-3 sm:grid-cols-2">
-                  <label><span class="input-label">{{ t('accountRefill.ipv6RotationInterval') }}</span><input v-model.number="form.delivery.ipv6_rotation.interval_minutes" type="number" min="1" max="10080" step="1" required class="input" data-testid="refill-ipv6-rotation-interval" /></label>
-                  <label><span class="input-label">{{ t('accountRefill.ipv6RotationPool') }}</span><select v-model="form.delivery.ipv6_rotation.proxy_mode" class="input" data-testid="refill-ipv6-rotation-pool"><option v-for="mode in ipv6RotationModes" :key="mode" :value="mode">{{ deliveryProxyLabel(mode) }}</option></select></label>
-                  <p v-if="form.delivery.ipv6_rotation.proxy_mode !== 'ovh_ipv6'" class="input-hint sm:col-span-2">{{ t('accountRefill.backupPoolHint') }}</p>
-                </div>
-                <p class="input-hint">{{ t('accountRefill.ipv6RotationHint') }}</p>
-              </div>
+              <AccountIPv6RotationControl v-if="form.delivery.ipv6_rotation" v-model="form.delivery.ipv6_rotation" prefix="refill" :disabled="busy" class="sm:col-span-2" />
               <label v-for="plan in ['pro5x', 'pro20x']" :key="plan"><span class="input-label">{{ plan === 'pro5x' ? 'Pro5x' : 'Pro20x' }} · {{ t('accountRefill.import_concurrency') }}</span><input v-if="form.plan_import_concurrency" v-model.number="form.plan_import_concurrency[plan]" type="number" min="1" max="10000" step="1" class="input" :data-testid="`refill-concurrency-${plan}`" /></label>
               <label v-for="field in deliveryFields" :key="field.key"><span class="input-label">{{ t(`accountRefill.${field.key}`) }}</span><input v-model.number="form.delivery[field.key]" type="number" min="0" :max="field.max" :step="field.step" class="input" /></label>
               <label><span class="input-label">{{ t('accountRefill.status') }}</span><select v-model="form.delivery.status" class="input"><option value="active">{{ t('accountRefill.active') }}</option><option value="inactive">{{ t('accountRefill.inactive') }}</option></select></label>
@@ -456,6 +448,8 @@ import RefillSupplierBalances from './RefillSupplierBalances.vue'
 import { DEFAULT_SAME_ACCOUNT_RETRY_COUNT, MAX_SAME_ACCOUNT_RETRY_COUNT } from '@/components/account/sameAccountRetry'
 import OpenAIPrivacyControl from '@/components/account/OpenAIPrivacyControl.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
+import AccountIPv6RotationControl from '@/components/account/AccountIPv6RotationControl.vue'
+import { validIPv6Rotation } from '@/utils/accountIPv6Rotation'
 import { accountRefillAPI, type MuzeProduct, type RefillConfig, type RefillView, type RefillJob, type ManualRefillRequest } from '@/api/admin/accountRefill'
 import { getAllIncludingInactive } from '@/api/admin/groups'
 import type { AdminGroup, Proxy } from '@/types'
@@ -468,7 +462,6 @@ const props = defineProps<{ show: boolean; initialTab?: 'connection' | 'manual' 
 const emit = defineEmits<{ close: [] }>()
 const { t, te } = useI18n()
 const deliveryProxyModes = ['direct', 'specified', 'random', 'ovh_ipv6', 'ovh_ipv6_backup', 'ovh_ipv6_next']
-const ipv6RotationModes = ['ovh_ipv6', 'ovh_ipv6_backup', 'ovh_ipv6_next']
 function deliveryProxyLabel(mode: string) {
   return t(mode.startsWith('ovh_ipv6') ? `ovhIPv6.mode.${mode}` : `accountRefill.${mode}`)
 }
@@ -776,8 +769,11 @@ async function save() {
     return saveError(t('accountRefill.specifiedProxyRequired'), 'delivery')
   }
   const rotation = form.value.delivery.ipv6_rotation
-  if (rotation?.enabled && (!Number.isInteger(rotation.interval_minutes) || rotation.interval_minutes < 1 || rotation.interval_minutes > 10080 || !ipv6RotationModes.includes(rotation.proxy_mode))) {
+  if (rotation && !validIPv6Rotation(rotation)) {
     return saveError(t('accountRefill.ipv6RotationInvalid'), 'delivery')
+  }
+  if (rotation?.enabled && rotation.proxy_mode === 'ovh_ipv6_same_pool' && !['ovh_ipv6', 'ovh_ipv6_backup', 'ovh_ipv6_next'].includes(form.value.delivery.proxy_mode)) {
+    return saveError(t('accountRefill.ipv6RotationInitialRequired'), 'delivery')
   }
   if (form.value.delivery.expiry_mode === 'health_duration') {
     const minutes = form.value.delivery.health_duration_minutes
