@@ -91,6 +91,8 @@ export interface RefillJob {
   muze_product_id?: string
   supplier_refund_phase?: string
   submission_started_at?: string
+  scheduling_released_at?: string
+  timeout_ignored_at?: string
   daily_batch_id?: string
   force?: boolean
   timeout_retry_of?: string
@@ -254,5 +256,6 @@ export const accountRefillAPI = {
   async check(groupID?: number) { return (await apiClient.post<RefillView>('/admin/accounts/refill/check', {}, { params: groupID ? { group_id: groupID } : {}, timeout: 100000 })).data },
   async manual(request: ManualRefillRequest) { return (await apiClient.post<RefillView>('/admin/accounts/refill/manual', request, { params: request.group_id ? { group_id: request.group_id } : {}, timeout: 100000 })).data },
   async dismiss(id: string, groupID?: number) { return (await apiClient.post<RefillView>(`/admin/accounts/refill/jobs/${encodeURIComponent(id)}/dismiss`, { confirm_not_accepted: true }, { params: groupID ? { group_id: groupID } : {} })).data },
+  async releaseScheduling(id: string, groupID: number) { return (await apiClient.post<RefillView>(`/admin/accounts/refill/jobs/${encodeURIComponent(id)}/release-scheduling`, { confirm_continue: true }, { params: { group_id: groupID } })).data },
   async retry(id: string, groupID?: number) { return (await apiClient.post<RefillView>(`/admin/accounts/refill/jobs/${encodeURIComponent(id)}/retry`, {}, { params: groupID ? { group_id: groupID } : {} })).data }
 }

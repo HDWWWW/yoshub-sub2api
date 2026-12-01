@@ -241,6 +241,7 @@ type AccountRefillJob struct {
 	MuzeConnectionID       string                      `json:"muze_connection_id,omitempty"`
 	SubmissionStartedAt    *time.Time                  `json:"submission_started_at,omitempty"`
 	TimeoutIgnoredAt       *time.Time                  `json:"timeout_ignored_at,omitempty"`
+	SchedulingReleasedAt   *time.Time                  `json:"scheduling_released_at,omitempty"`
 	TimeoutNotificationAt  *time.Time                  `json:"timeout_notification_at,omitempty"`
 	DailyBatchID           string                      `json:"daily_batch_id,omitempty"`
 	Force                  bool                        `json:"force,omitempty"`

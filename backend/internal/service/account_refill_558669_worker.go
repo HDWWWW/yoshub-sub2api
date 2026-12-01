@@ -19,9 +19,11 @@ func (s *AccountRefillService) advance558669Jobs(ctx context.Context, state *acc
 		if j.Provider != refillProvider558669 || now.Before(j.NextAttemptAt) {
 			continue
 		}
-		if !j.needs558669Sync(now) && (!j.pending() || j.Status == "blocked" || j.Status == "import_failed" || (!state.Config.PushEnabled && j.Status == "awaiting_push")) {
+		if !j.needs558669Sync(now) && (!j.pending() || ((j.Status == "blocked" || j.Status == "import_failed") && !refillJobTimedOut(state.Config, j, now)) || (!state.Config.PushEnabled && j.Status == "awaiting_push")) {
 			continue
 		}
+		// Poll the earliest due task, including released orders, so continuous
+		// new purchases cannot starve reconciliation of late deliveries.
 		if selected < 0 || j.NextAttemptAt.Before(state.Jobs[selected].NextAttemptAt) {
 			selected = i
 		}
@@ -151,7 +153,7 @@ func (s *AccountRefillService) advance558669(ctx context.Context, state *account
 	}
 	j.Status = remote.Status
 	if !refillProviderStatusKnown(remote.Status) {
-		j.Status, j.ResultReady, j.Error = "supplier_unknown", false, "558669 返回未知状态，保留原任务核对，不重复购买"
+		j.Status, j.ResultReady, j.Error = "supplier_unknown", false, "558669 返回未知状态，保留原任务核对；后续补号按超时或手动解除设置执行"
 	} else if remote.Status == "failed" {
 		j.Error, j.FinishedAt = "558669 已确认补号失败，释放本地积分预占", &now
 		state.release558669Budget(j)
@@ -163,7 +165,7 @@ func (s *AccountRefillService) advance558669(ctx context.Context, state *account
 		}
 		return persist()
 	} else if remote.Status == "review" {
-		j.Error = "558669 原任务待核对，继续查询原任务，不重复购买"
+		j.Error = "558669 原任务待核对，继续查询；后续补号按超时或手动解除设置执行"
 		j.NextAttemptAt = time.Now().Add(120 * time.Second)
 	} else if remote.Status == "succeeded" {
 		j.Status = "awaiting_delivery"
@@ -211,7 +213,7 @@ func (s *AccountRefillService) import558669(ctx context.Context, token string, s
 
 func (s *AccountRefillService) fail558669(state *accountRefillState, j *AccountRefillJob, err error, imported bool, persist func() error) error {
 	j.NextAttemptAt = nextRefillOrderPoll(err)
-	j.Error = "558669 原任务暂未完成，继续核对原请求，不新建替代订单"
+	j.Error = "558669 原任务暂未完成，继续核对；后续补号按超时或手动解除设置执行"
 	var remote *refillProviderError
 	if errors.As(err, &remote) {
 		j.Error = remote.Error()

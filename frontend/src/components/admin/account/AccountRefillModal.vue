@@ -382,6 +382,8 @@
                     </div>
                     <div v-if="job.supplier_error" class="mt-1 break-words text-xs text-amber-700 dark:text-amber-300">{{ t('accountRefill.supplierError') }}: {{ job.supplier_error }}</div>
                     <div v-if="job.error" class="mt-1 text-xs text-amber-700 dark:text-amber-300">{{ job.error }}</div>
+                    <div v-if="job.scheduling_released_at" class="mt-1 text-xs text-gray-500" data-testid="refill-manually-released">{{ t('accountRefill.schedulingReleased') }} · {{ date(job.scheduling_released_at) }}</div>
+                    <div v-else-if="job.timeout_ignored_at && view.config.timeout_retry_enabled !== false" class="mt-1 text-xs text-gray-500" data-testid="refill-timeout-released">{{ t('accountRefill.schedulingTimedOut') }} · {{ date(job.timeout_ignored_at) }}</div>
                     <button v-admin-write v-if="job.provider !== 'fendudu' && ['blocked', 'import_failed'].includes(job.status) && !(job.provider === 'muze' && !job.supplier_id && job.submission_started_at)" type="button" class="mt-2 text-xs text-primary-600 underline" :disabled="busy" :title="t('accountRefill.retryHint')" @click="retry(job.id)">{{ t('accountRefill.retry') }}</button>
                     <div v-if="job.provider === 'muze' && job.status === 'blocked' && !job.supplier_id && job.submission_started_at" class="mt-2 space-y-2"><label class="block text-xs">{{ t('accountRefill.muzeOrderID') }}<input v-model="reconcileIDs[job.id]" class="input mt-1" :disabled="busy" :data-testid="`muze-order-${job.id}`" /></label><button type="button" class="btn btn-secondary text-xs" :disabled="busy || !reconcileIDs[job.id]?.trim()" @click="reconcileMuze(job)">{{ t('accountRefill.muzeReconcile') }}</button></div>
                     <details v-if="job.status === 'blocked' && (job.provider === 'fendudu' || !job.supplier_id)" class="mt-2 text-xs">
@@ -396,6 +398,11 @@
                   <td class="whitespace-nowrap p-2 text-xs">{{ date(job.created_at) }}</td>
                   <td class="p-2">
                     <button type="button" class="btn btn-secondary whitespace-nowrap text-xs" data-testid="refill-download" :disabled="!!downloadReason(job) || downloading.has(job.id)" :title="t(downloadReason(job) || 'accountRefill.downloadHint')" @click="download(job)">{{ t(downloading.has(job.id) ? 'accountRefill.downloading' : 'accountRefill.downloadJSON') }}</button>
+                    <details v-admin-write v-if="canReleaseScheduling(job)" class="mt-2 min-w-48 max-w-64 text-xs" data-testid="refill-release-scheduling">
+                      <summary class="cursor-pointer text-primary-600">{{ t('accountRefill.releaseScheduling') }}</summary>
+                      <label class="mt-2 flex items-start gap-2"><input v-model="confirmedReleaseJobs" type="checkbox" :value="job.id" :disabled="busy" data-testid="refill-release-confirm" />{{ t('accountRefill.releaseSchedulingConfirm') }}</label>
+                      <button type="button" class="btn btn-secondary mt-2 text-xs" :disabled="busy || !confirmedReleaseJobs.includes(job.id)" data-testid="refill-release-submit" @click="releaseScheduling(job.id)">{{ t('accountRefill.releaseScheduling') }}</button>
+                    </details>
                   </td>
                 </tr>
               </tbody>
@@ -466,6 +473,7 @@ const switchingGroup = ref(false)
 const groups = ref<AdminGroup[]>([])
 const manualProxies = computed(() => (props.proxies || []).filter(proxy => !proxy.managed_ipv6))
 const confirmedJobs = ref<string[]>([])
+const confirmedReleaseJobs = ref<string[]>([])
 const downloading = ref(new Set<string>())
 const downloadStepUp = useStepUp()
 const jobsPageSize = 10
@@ -600,6 +608,10 @@ function downloadReason(job: RefillJob) {
   if (!job.supplier_id || !ready || !job.result_ready) return 'accountRefill.downloadNotReady'
   return ''
 }
+function canReleaseScheduling(job: RefillJob) {
+  return !job.scheduling_released_at && !job.account_id && (!job.provider || ['muze', '558669'].includes(job.provider)) &&
+    !['imported', 'failed', 'delivery_expired', 'dismissed'].includes(job.status) && !!(job.supplier_id || job.submission_started_at)
+}
 async function download(job: RefillJob) {
   if (!job.supplier_id || downloadReason(job) || downloading.value.has(job.id)) return
   const groupID = selectedGroup.value
@@ -690,6 +702,7 @@ function accept(data: RefillView, reset: boolean) {
     jobsPage.value = 1
     evaluationPage.value = 1
     confirmedJobs.value = []
+    confirmedReleaseJobs.value = []
   } else {
     jobsPage.value = Math.min(jobsPage.value, Math.max(1, Math.ceil(data.jobs.length / jobsPageSize)))
     evaluationPage.value = Math.min(evaluationPage.value, Math.max(1, Math.ceil(data.evaluation.accounts.length / evaluationPageSize)))
@@ -857,6 +870,19 @@ async function reconcileMuze(job: RefillJob) {
 async function check() { if (busy.value || dirty.value) return; busy.value = true; error.value = ''; try { accept(await accountRefillAPI.check(selectedGroup.value), false) } catch (e) { error.value = message(e) } finally { busy.value = false } }
 async function retry(id: string) { if (busy.value) return; busy.value = true; error.value = ''; try { accept(await accountRefillAPI.retry(id, selectedGroup.value), false) } catch (e) { error.value = message(e) } finally { busy.value = false } }
 async function dismiss(id: string) { if (busy.value || !confirmedJobs.value.includes(id)) return; busy.value = true; error.value = ''; try { accept(await accountRefillAPI.dismiss(id, selectedGroup.value), false); confirmedJobs.value = confirmedJobs.value.filter(v => v !== id) } catch (e) { error.value = message(e) } finally { busy.value = false } }
+async function releaseScheduling(id: string) {
+  if (busy.value || !confirmedReleaseJobs.value.includes(id)) return
+  const current = generation, groupID = selectedGroup.value
+  busy.value = true; error.value = ''
+  try {
+    const data = await accountRefillAPI.releaseScheduling(id, groupID)
+    if (current !== generation) return
+    accept(data, false)
+    confirmedReleaseJobs.value = confirmedReleaseJobs.value.filter(value => value !== id)
+    app.showSuccess(t('accountRefill.schedulingReleased'))
+  } catch (e) { if (current === generation) error.value = message(e) }
+  finally { if (current === generation) busy.value = false }
+}
 function persistManualRequests(requests: ManualRefillRequest[]) {
   // Write all suppliers before removing the legacy slot. A failed write must
   // never discard an uncertain request or allow a new purchase without a receipt.

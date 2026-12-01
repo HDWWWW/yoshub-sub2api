@@ -1,11 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountRefillAPI } from '../accountRefill'
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }))
-vi.mock('@/api/client', () => ({ apiClient: { get } }))
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+vi.mock('@/api/client', () => ({ apiClient: { get, post } }))
 
 describe('refill delivery download transport', () => {
   beforeEach(() => get.mockReset())
+
+  it('confirms a group-scoped scheduling release without dismissing or purchasing', async () => {
+    post.mockResolvedValue({ data: { jobs: [] } })
+    await accountRefillAPI.releaseScheduling('local/order', 7)
+    expect(post).toHaveBeenCalledWith('/admin/accounts/refill/jobs/local%2Forder/release-scheduling', { confirm_continue: true }, { params: { group_id: 7 } })
+  })
 
   it('preserves the raw JSON file and parses error envelopes for shared auth handling', async () => {
     const raw = '{ "type":"sub2api-data", "version":1, "proxies":[], "future_id":1234567890123456789, "accounts":[{"platform":"openai","type":"oauth","credentials":{"access_token":"fixture"}}] }'

@@ -387,6 +387,7 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.POST("/refill/jobs/:job_id/muze-reconcile", h.Admin.Account.ReconcileMuzeRefill)
 		accounts.POST("/refill/jobs/:job_id/retry", h.Admin.Account.RetryAccountRefill)
 		accounts.POST("/refill/jobs/:job_id/dismiss", h.Admin.Account.DismissAccountRefill)
+		accounts.POST("/refill/jobs/:job_id/release-scheduling", h.Admin.Account.ReleaseAccountRefillScheduling)
 		accounts.GET("/refill/jobs/:job_id/delivery", gin.HandlerFunc(stepUpAuth), h.Admin.Account.DownloadAccountRefill)
 		accounts.GET("", h.Admin.Account.List)
 		accounts.GET("/refill/import-threshold", h.Admin.Setting.GetOpenAIImportThreshold)
