@@ -860,7 +860,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		}
 
 		finalResponse = rewriteOpenAIResponseServiceTier(finalResponse, account, outboundServiceTier)
-		c.Data(http.StatusOK, "application/json", finalResponse)
+		c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(finalResponse))
 	} else {
 		flushStreamWriter(true)
 	}

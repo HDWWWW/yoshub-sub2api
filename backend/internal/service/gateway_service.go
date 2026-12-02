@@ -810,6 +810,11 @@ type UpstreamFailoverError struct {
 	ClientStatusCode         int
 	ClientMessage            string
 	StreamFailedFrame        *OpenAIStreamFailedFrame // 触发本次 failover 的流内 failed/error 帧；耗尽时用于错误透传规则匹配
+	// ConnectionResetBeforeOutput marks a connection reset/EOF observed after the
+	// upstream connection was established and before any byte reached the client.
+	// Forward checks replay eligibility and hands recovery to the handler's
+	// shared retry budget; this transport incident is not an account failure.
+	ConnectionResetBeforeOutput bool
 }
 
 func (e *UpstreamFailoverError) Error() string {
@@ -834,7 +839,7 @@ func (e *UpstreamFailoverError) IsCredentialFailure() bool {
 // credential failures and local request incompatibility from being misattributed
 // to account health. Legacy and inference failures retain their existing behavior.
 func (e *UpstreamFailoverError) ShouldReportAccountScheduleFailure() bool {
-	if e == nil || e.Stage == GatewayFailureStageRequestCompatibility {
+	if e == nil || e.Stage == GatewayFailureStageRequestCompatibility || e.ConnectionResetBeforeOutput {
 		return false
 	}
 	if e.Reason == ExcelBPSRateLimitedReason || e.IsExcelBPSImageAdmissionRejection() {
