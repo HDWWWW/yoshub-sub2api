@@ -64,12 +64,13 @@ func applyManualSchedulingPriority(extra map[string]any, mode string, priority *
 }
 
 type AccountSchedulingMetadata struct {
-	AccountID          int64      `json:"account_id"`
-	SourceExpiresAt    *time.Time `json:"source_expires_at"`
-	SourceExpiryOrigin string     `json:"source_expiry_origin"`
-	EffectiveExpiresAt *time.Time `json:"effective_expires_at"`
-	GraceMinutes       int        `json:"grace_minutes"`
-	ManualPriority     *int       `json:"manual_priority"`
+	Optimization       *AccountSchedulingOptimization `json:"optimization,omitempty"`
+	AccountID          int64                          `json:"account_id"`
+	SourceExpiresAt    *time.Time                     `json:"source_expires_at"`
+	SourceExpiryOrigin string                         `json:"source_expiry_origin"`
+	EffectiveExpiresAt *time.Time                     `json:"effective_expires_at"`
+	GraceMinutes       int                            `json:"grace_minutes"`
+	ManualPriority     *int                           `json:"manual_priority"`
 }
 
 func SchedulingMetadata(a *Account) AccountSchedulingMetadata {

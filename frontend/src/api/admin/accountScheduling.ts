@@ -1,7 +1,9 @@
 import { apiClient } from '../client'
+import type { AccountSchedulingOptimization } from './schedulingOptimization'
 
 export interface AccountSchedulingMetadata {
   account_id: number
+  optimization?: AccountSchedulingOptimization
   source_expires_at: string | null
   source_expiry_origin: string
   effective_expires_at: string | null

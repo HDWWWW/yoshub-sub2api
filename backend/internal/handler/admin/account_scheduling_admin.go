@@ -34,7 +34,13 @@ func (h *AccountHandler) GetAccountSchedulingMetadata(c *gin.Context) {
 	items := make([]service.AccountSchedulingMetadata, 0, len(accounts))
 	for _, a := range accounts {
 		if a != nil {
-			items = append(items, service.SchedulingMetadata(a))
+			item := service.SchedulingMetadata(a)
+			if adminaccess.IsReadOnly(c.Request.Context()) {
+				// Read-only admins may see effective capacity, not private lease/priority metadata.
+				item = service.AccountSchedulingMetadata{AccountID: a.ID}
+			}
+			item.Optimization = h.concurrencyService.SchedulingOptimization(c.Request.Context(), 0, a)
+			items = append(items, item)
 		}
 	}
 	c.Header("Cache-Control", "no-store")

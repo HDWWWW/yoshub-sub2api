@@ -1333,7 +1333,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 	for _, acc := range candidates {
 		accountLoads = append(accountLoads, AccountWithConcurrency{
 			ID:             acc.ID,
-			MaxConcurrency: s.refillLoadFactor(groupID, acc),
+			MaxConcurrency: s.refillLoadFactor(ctx, groupID, acc),
 		})
 	}
 

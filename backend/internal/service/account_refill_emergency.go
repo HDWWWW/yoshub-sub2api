@@ -218,9 +218,6 @@ func refillSchedulingGroup(ctx context.Context) int64 {
 	return id
 }
 
-func (s *OpenAIGatewayService) refillLoadFactor(groupID *int64, a *Account) int {
-	if a.LoadFactor != nil && *a.LoadFactor > 0 {
-		return *a.LoadFactor
-	}
-	return s.concurrencyService.refillLimit(derefGroupID(groupID), a.ID, a.EffectiveLoadFactor())
+func (s *OpenAIGatewayService) refillLoadFactor(ctx context.Context, groupID *int64, a *Account) int {
+	return s.concurrencyService.AccountSchedulingLoadFactor(ctx, derefGroupID(groupID), a)
 }

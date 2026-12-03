@@ -11,6 +11,7 @@
             <template #before>
               <AccountAutoFast :groups="groups" :initial-group="params.group" @changed="handleManualRefresh" />
               <AccountRiskDetection :groups="groups" :initial-group="params.group" />
+              <SchedulingOptimization @changed="refreshSchedulingMetadata" />
               <button class="btn btn-secondary" data-testid="open-account-scheduling" @click="showScheduling = true">{{ t('accountRefill.schedulingTitle') }}</button>
               <AstraPriorityControl />
               <AccountRetryDefaults />
@@ -317,7 +318,7 @@
             </div>
           </template>
           <template #cell-capacity="{ row }">
-            <AccountCapacityCell :account="row" />
+            <AccountCapacityCell :account="row" :optimization="schedulingMetadata[row.id]?.optimization" />
           </template>
           <template #cell-status="{ row }">
             <div class="flex items-center gap-1.5">
@@ -561,6 +562,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { CreateAccountModal, EditAccountModal, BulkEditAccountModal, SyncFromCrsModal, TempUnschedStatusModal } from '@/components/account'
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
 import AccountRetryDefaults from '@/components/admin/account/AccountRetryDefaults.vue'
+import SchedulingOptimization from '@/components/admin/account/SchedulingOptimization.vue'
 import AccountRiskDetection from '@/components/admin/account/AccountRiskDetection.vue'
 import AccountAutoFast from '@/components/admin/account/AccountAutoFast.vue'
 import AstraPriorityControl from '@/components/admin/account/AstraPriorityControl.vue'
@@ -1325,7 +1327,6 @@ useSwipeSelect(accountTableRef, {
 }, swipeVirtualContext)
 
 const refreshSchedulingMetadata = async () => {
-  if (authStore.isReadOnlyAdmin) return
   const current = ++metadataGeneration
   const ids = accounts.value.map(a => a.id)
   if (!ids.length) { schedulingMetadata.value = {}; return }

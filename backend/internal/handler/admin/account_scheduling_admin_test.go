@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -16,11 +17,15 @@ import (
 
 type schedulingAdminStub struct {
 	service.AdminService
-	calls int
+	calls    int
+	accounts []*service.Account
 }
 
 func (s *schedulingAdminStub) GetAccountsByIDs(context.Context, []int64) ([]*service.Account, error) {
 	s.calls++
+	if s.accounts != nil {
+		return s.accounts, nil
+	}
 	return []*service.Account{{ID: 1, Credentials: map[string]any{"access_token": "NEVER_RETURN"}, Extra: map[string]any{"supplier_secret": "NEVER_RETURN"}}}, nil
 }
 func (s *schedulingAdminStub) AccountSchedulingCandidates(context.Context, int64, string) ([]service.Account, error) {
@@ -86,4 +91,19 @@ func TestSchedulingMetadataRejectsUnboundedOrInvalidIDs(t *testing.T) {
 		r.ServeHTTP(w, req)
 		require.Equal(t, 400, w.Code, w.Body.String())
 	}
+}
+
+func TestSchedulingMetadataReadOnlyDoesNotExposePrivateLeaseFields(t *testing.T) {
+	expiry := time.Now().Add(time.Hour)
+	h := &AccountHandler{adminService: &schedulingAdminStub{accounts: []*service.Account{{ID: 1, ExpiresAt: &expiry, Extra: map[string]any{service.AccountManualPriorityExtraKey: 42}}}}}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/metadata", strings.NewReader(`{"account_ids":[1]}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request = c.Request.WithContext(adminaccess.WithReadOnly(c.Request.Context()))
+	h.GetAccountSchedulingMetadata(c)
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"source_expires_at":null`)
+	require.NotContains(t, w.Body.String(), `"manual_priority"`)
+	require.NotContains(t, w.Body.String(), "NEVER_RETURN")
 }

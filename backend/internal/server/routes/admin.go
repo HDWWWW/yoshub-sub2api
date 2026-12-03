@@ -397,6 +397,8 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.PUT("/retry-default", h.Admin.Setting.SetDefaultAccountRetryCount)
 		accounts.GET("/astra-priority", h.Admin.Setting.GetAstraPriority)
 		accounts.PUT("/astra-priority", h.Admin.Setting.SetAstraPriority)
+		accounts.GET("/scheduling-optimization", h.Admin.Setting.GetSchedulingOptimization)
+		accounts.PUT("/scheduling-optimization", h.Admin.Setting.SetSchedulingOptimization)
 		accounts.GET("/upstream-billing-rates", h.Admin.Account.GetUpstreamBillingRates)
 		accounts.GET("/upstream-billing-probe/settings", h.Admin.Account.GetUpstreamBillingProbeSettings)
 		accounts.PUT("/upstream-billing-probe/settings", h.Admin.Account.UpdateUpstreamBillingProbeSettings)

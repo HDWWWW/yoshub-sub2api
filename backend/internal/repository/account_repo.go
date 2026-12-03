@@ -2213,6 +2213,10 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 					GroupID:             groupID,
 					AccountID:           acc.ID,
 					Concurrency:         acc.Concurrency,
+					Platform:            acc.Platform,
+					Type:                acc.Type,
+					QuotaDimension:      acc.QuotaDimension,
+					Credentials:         capacityIdentityCredentials(acc.Credentials),
 					Extra:               copyJSONMap(acc.Extra),
 					SessionWindowStart:  acc.SessionWindowStart,
 					SessionWindowEnd:    acc.SessionWindowEnd,
@@ -2228,6 +2232,17 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 			ag.group_id,
 			a.id AS account_id,
 			a.concurrency,
+			a.platform,
+			a.type,
+			COALESCE(a.quota_dimension, ''),
+			jsonb_build_object(
+				'email', a.credentials->'email',
+				'chatgpt_account_id', a.credentials->'chatgpt_account_id',
+				'workspace_id', a.credentials->'workspace_id',
+				'chatgpt_workspace_id', a.credentials->'chatgpt_workspace_id',
+				'organization_id', a.credentials->'organization_id',
+				'org_id', a.credentials->'org_id'
+			)::text AS identity_credentials,
 			COALESCE(a.extra, '{}'::jsonb)::text AS extra,
 			a.session_window_start,
 			a.session_window_end,
@@ -2253,15 +2268,23 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 	for rows.Next() {
 		var row service.GroupAccountCapacityRow
 		var extraRaw string
+		var identityRaw string
 		if err := rows.Scan(
 			&row.GroupID,
 			&row.AccountID,
 			&row.Concurrency,
+			&row.Platform,
+			&row.Type,
+			&row.QuotaDimension,
+			&identityRaw,
 			&extraRaw,
 			&row.SessionWindowStart,
 			&row.SessionWindowEnd,
 			&row.SessionWindowStatus,
 		); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(identityRaw), &row.Credentials); err != nil {
 			return nil, err
 		}
 		if extraRaw != "" && extraRaw != "null" {
@@ -2277,6 +2300,16 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 		return nil, err
 	}
 	return out, nil
+}
+
+func capacityIdentityCredentials(credentials map[string]any) map[string]any {
+	identity := make(map[string]any, 6)
+	for _, key := range []string{"email", "chatgpt_account_id", "workspace_id", "chatgpt_workspace_id", "organization_id", "org_id"} {
+		if value, ok := credentials[key]; ok {
+			identity[key] = value
+		}
+	}
+	return identity
 }
 
 func (r *accountRepository) ListSchedulableByPlatform(ctx context.Context, platform string) ([]service.Account, error) {
