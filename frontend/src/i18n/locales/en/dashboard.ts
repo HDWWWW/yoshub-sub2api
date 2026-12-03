@@ -442,6 +442,7 @@ export default {
     imageSizeUnknown: 'unknown',
     cacheRead: 'Read',
     cacheWrite: 'Write',
+    upstreamServiceTier: "Upstream service tier",
     serviceTier: 'Service tier',
     serviceTierPriority: 'Fast',
     serviceTierUltrafast: 'Ultrafast',

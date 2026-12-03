@@ -1131,7 +1131,7 @@ export default {
         title: '分组逐模型定价',
         description: '匹配模型后覆盖渠道和内置价格。长上下文阶梯沿用官方/预设价卡，无需再手填区间。音频可用按次层级配置 realtime、tts、stt。',
         longContext: '启用长上下文阶梯定价',
-        longContextHint: '勾选后按渠道区间或官方预设阶梯计费；关闭后默认按第一档，账号显式开启时除外。',
+        longContextHint: '勾选后按渠道区间或官方预设阶梯计费；OpenAI 用户售价以本分组开关为准，不受账号订阅豁免影响。',
         add: '添加模型价格'
       },
       voicePricing: {
@@ -1306,7 +1306,7 @@ export default {
         forceUltrafast: '强制使用 Ultra Fast（ultrafast）',
         ultrafastHint: '对支持的模型强制写入 service_tier=ultrafast。Pro 200 支持 GPT-6.2 Sol 的 Ultra Fast，Pro 500 支持 Sol 和 Astra；其他订阅以账号目录为准。不支持 Ultra Fast 时，若同时开启强制 Fast 则使用 Fast，否则跟随客户端。GPT-6.2 默认在太平洋时间 2027 年 3 月 1 日前按标准价 3 倍计费，之后为 6 倍；GPT-6 Astra 和 GPT-6.1 Sol 默认为 6 倍。渠道可覆盖倍率；启用免费 Fast / Ultra Fast 时，客户仍按标准价扣费。全局档位策略仍有效，已有 WebSocket 会话需重连。',
         filter: '过滤 service_tier',
-        filterHint: '移除请求中的 service_tier 字段，覆盖 Fast、Ultrafast 和 Flex 等档位；自动关闭两种强制模式。全局拦截规则仍有效，最终档位由上游默认设置决定。',
+        filterHint: '移除请求中的 service_tier 字段，覆盖 Fast、Ultrafast 和 Flex 等档位；自动关闭两种强制模式。用户统一按普通档收费；账号开启强制 Fast 时仍可向上游加速，由运营方承担费用。全局拦截规则仍有效。',
         free: '免费 Fast / Ultrafast',
         freeHint: '该分组的 Fast 和 Ultrafast 请求仍使用对应加速档位，客户实际费用按同一请求的 Standard 价格计算。'
       },

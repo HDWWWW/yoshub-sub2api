@@ -98,6 +98,9 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 ) (result *OpenAIForwardResult, returnErr error) {
 	defer func() {
 		result, returnErr = s.finalizeSmartWSHTTPFailure(c, account, body, result, returnErr)
+		if result != nil {
+			result.RequestedServiceTier = requestedOpenAIServiceTier(body)
+		}
 		returnErr = stopSmartWSReplay(c, returnErr)
 		finishSmartWSObservation(c, result, returnErr)
 	}()

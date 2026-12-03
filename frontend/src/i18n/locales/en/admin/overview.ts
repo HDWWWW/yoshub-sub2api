@@ -1134,7 +1134,7 @@ export default {
         title: 'Per-model group pricing',
         description: 'Overrides channel and built-in prices for matching models. Long-context tiers come from official presets — do not enter custom intervals. Use per-request tiers such as realtime, tts, and stt for audio.',
         longContext: 'Enable long-context tier pricing',
-        longContextHint: 'When checked, channel intervals or official preset tiers apply. Otherwise the first tier is used unless the account explicitly enables long-context billing.',
+        longContextHint: 'When checked, channel intervals or official preset tiers apply. OpenAI customer pricing follows this group setting, independently of account subscription exemptions.',
         add: 'Add model price'
       },
       voicePricing: {
@@ -1308,7 +1308,7 @@ export default {
         forceUltrafast: 'Force Ultra Fast (ultrafast)',
         ultrafastHint: 'Forces service_tier=ultrafast on supported models. Pro 200 includes GPT-6.2 Sol Ultra Fast; Pro 500 includes Sol and Astra. Other subscriptions follow the tiers advertised by the account. When Ultra Fast is unavailable, Force Fast uses Fast; otherwise the client tier is kept. GPT-6.2 defaults to 3× Standard before March 1, 2027 (Pacific time), then 6×. GPT-6 Astra and GPT-6.1 Sol default to 6×. Channel pricing can override the multiplier. Free Fast / Ultra Fast keeps the customer at Standard. Global tier policies still apply; reconnect existing WebSocket sessions.',
         filter: 'Filter service_tier',
-        filterHint: 'Removes service_tier, including Fast, Ultrafast and Flex. Turns off both forced modes. Global block rules still apply; the upstream default determines the final tier.',
+        filterHint: 'Removes service_tier, including Fast, Ultrafast and Flex. Turns off both forced modes. Customers pay Standard. Account Force Fast may still accelerate upstream at the operator’s expense. Global block rules still apply.',
         free: 'Free Fast / Ultrafast',
         freeHint: 'Fast and Ultrafast requests in this group keep their respective speed tier, but customers are charged the equivalent Standard price.'
       },

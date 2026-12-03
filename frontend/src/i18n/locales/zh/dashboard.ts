@@ -447,6 +447,7 @@ export default {
     imageSizeUnknown: '未知',
     cacheRead: '读取',
     cacheWrite: '写入',
+    upstreamServiceTier: "上游服务层级",
     serviceTier: '服务档位',
     serviceTierPriority: 'Fast',
     serviceTierUltrafast: 'Ultrafast',

@@ -139,7 +139,7 @@ export default {
       schedulableEnabled: 'Scheduling enabled',
       schedulableDisabled: 'Scheduling disabled',
       failedToToggleSchedulable: 'Failed to toggle scheduling status',
-      forceFastHint: 'Force this account’s OpenAI requests to Fast (priority) and charge customers at Standard prices. Overrides group tier selection; global Fast filter and block rules still apply. Applies to new requests; reconnect existing WebSocket sessions.',
+      forceFastHint: 'Force this account’s OpenAI requests to Fast (priority) without charging for account-added acceleration. Client-requested or group-forced Fast follows the effective tier; group filtering always charges Standard. Global Fast filter and block rules still apply. Applies to new requests; reconnect existing WebSocket sessions.',
       failedToToggleForceFast: 'Failed to toggle Force Fast',
       priorityQuick: {
         raise: 'Raise priority (value -1)',

@@ -1956,6 +1956,7 @@ export interface AdminUsageLog extends UsageLog {
   // 账号计费倍率（仅管理员可见）
   account_rate_multiplier?: number | null
   // 自定义定价规则计算的账号统计费用（nil 时使用 total_cost * multiplier）
+  upstream_service_tier?: string | null
   account_stats_cost?: number | null
 
   // 渠道 ID 和计费等级（仅管理员可见）

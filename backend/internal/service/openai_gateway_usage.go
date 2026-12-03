@@ -133,19 +133,6 @@ func openAIUsagePricingAt(input *OpenAIRecordUsageInput) time.Time {
 	return timezone.Now()
 }
 
-func billsOpenAIFastAtStandard(apiKey *APIKey, account *Account, serviceTier string) bool {
-	if account == nil || !account.IsOpenAI() {
-		return false
-	}
-	switch normalizeBillingServiceTier(serviceTier) {
-	case "priority", "fast", "ultrafast":
-		return account.IsOpenAIForceFastEnabled() || (apiKey != nil && apiKey.Group != nil &&
-			apiKey.Group.FreeOpenAIFast && groupSupportsOpenAIFast(apiKey.Group.Platform))
-	default:
-		return false
-	}
-}
-
 func (usage OpenAIUsage) billingUsageTokens() UsageTokens {
 	creationTokens := usage.CacheCreationInputTokens
 	if creationTokens <= 0 {
@@ -235,12 +222,15 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		result.Model,
 	)
 	billingModels = s.filterCNProviderBillingModelCandidates(ctx, account, apiKey, billingModels)
-	serviceTier := ""
-	if result.ServiceTier != nil {
-		serviceTier = strings.TrimSpace(*result.ServiceTier)
+	serviceTier := openAICustomerServiceTier(apiKey, account, result)
+	accountLongContextGate := openAILongContextBillingGate(billingAccount)
+	longContextBillingGate := accountLongContextGate
+	if account.IsOpenAI() && apiKey.Group != nil {
+		// Customer pricing is a group policy, independent of the selected account.
+		enabled := apiKey.Group.LongContextPricingEnabled
+		longContextBillingGate = &enabled
 	}
-	longContextBillingGate := openAILongContextBillingGate(billingAccount)
-	modelLongContextExempt := openAISubscriptionLongContextExempt(billingAccount, result)
+	upstreamLongContextExempt := openAISubscriptionLongContextExempt(billingAccount, result)
 	cost, err = s.calculateOpenAIRecordUsageCost(
 		ctx,
 		result,
@@ -253,7 +243,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		tokens,
 		serviceTier,
 		longContextBillingGate,
-		modelLongContextExempt,
+		false,
 		pricingAt,
 	)
 	if err != nil {
@@ -287,7 +277,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			responseModels := s.filterCNProviderBillingModelCandidates(ctx, account, apiKey, usageBillingModelCandidates(responseModel))
 			responseCost, responseErr := s.calculateOpenAIRecordUsageCost(
 				ctx, result, apiKey, responseModels, multiplier, imageMultiplier,
-				videoMultiplier, baseMultiplier, tokens, serviceTier, longContextBillingGate, modelLongContextExempt, pricingAt,
+				videoMultiplier, baseMultiplier, tokens, serviceTier, longContextBillingGate, false, pricingAt,
 			)
 			// 基线定价源以 baselineBillingModel 为准：它正是 calculateOpenAIRecordUsageCost
 			// 内部做渠道定价判断时使用的模型，且"首候选有渠道价"必然意味着首候选就是实际
@@ -299,37 +289,6 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 				billingModels = responseModels
 				cost = responseCost
 			}
-		}
-	}
-
-	// Free Fast changes only the customer charge. Keep priority TotalCost and
-	// service_tier for upstream accounting, but evaluate ActualCost once more at
-	// the Standard tier using the same channel, peak, and long-context policy.
-	// Use the scheduled account's policy, including for independently configured
-	// shadows; the credential parent's flag must not change customer billing.
-	if billsOpenAIFastAtStandard(apiKey, account, serviceTier) {
-		standardCost, standardErr := s.calculateOpenAIRecordUsageCost(
-			ctx,
-			result,
-			apiKey,
-			billingModels,
-			multiplier,
-			imageMultiplier,
-			videoMultiplier,
-			baseMultiplier,
-			tokens,
-			"",
-			longContextBillingGate,
-			modelLongContextExempt,
-			pricingAt,
-		)
-		if standardErr != nil && !isUsagePricingUnavailableError(standardErr) {
-			return standardErr
-		}
-		// Missing pricing already fell back to a zero-cost log above; keep that
-		// usage row instead of dropping it on the Standard re-evaluation.
-		if standardErr == nil && cost != nil && standardCost != nil {
-			cost.ActualCost = standardCost.ActualCost
 		}
 	}
 
@@ -397,7 +356,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		UpstreamModel:            optionalTrimmedStringPtr(result.UpstreamModel),
 		UpstreamResponseModel:    optionalTrimmedStringPtr(result.UpstreamResponseModel),
 		UpstreamModelMismatch:    upstreamModelMismatch(sentModel, result.UpstreamResponseModel),
-		ServiceTier:              result.ServiceTier,
+		ServiceTier:              optionalTrimmedStringPtr(serviceTier),
 		ReasoningEffort:          result.ReasoningEffort,
 		RequestedReasoningEffort: coalesceRequestedReasoningEffort(result.RequestedReasoningEffort, result.ReasoningEffort),
 		InboundEndpoint:          optionalTrimmedStringPtr(input.InboundEndpoint),
@@ -481,6 +440,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		usageLog.IPAddress = &ipAddress
 	}
 
+	if account.IsOpenAI() {
+		usageLog.UpstreamServiceTier = optionalTrimmedStringPtr(upstreamTierOrDefault(optionalStringValue(result.ServiceTier)))
+	}
+
 	// 添加 SessionID（客户端显式会话标识；缺失/无效时保持 nil）
 	usageLog.SessionID = optionalTrimmedStringPtr(input.SessionID)
 
@@ -496,8 +459,20 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService,
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
 			tokens, cost.TotalCost, pricingAt,
-			accountStatsLongContextPricingEnabled(longContextBillingGate) && !modelLongContextExempt, 1,
+			accountStatsLongContextPricingEnabled(accountLongContextGate) && !upstreamLongContextExempt, 1,
 		)
+	}
+
+	// Without a channel the legacy fallback reused the customer's total. That
+	// is no longer an upstream cost when Fast is donated or long context is sold.
+	if usageLog.AccountStatsCost == nil && account.IsOpenAI() &&
+		(cost.BillingMode == "" || cost.BillingMode == string(BillingModeToken)) && result.ImageCount == 0 &&
+		result.VideoCount == 0 && result.WebSearchCalls == 0 && result.SearchCount == 0 && result.AudioUsage == nil {
+		usageLog.AccountStatsCost = tryModelFilePricing(s.billingService,
+			upstreamSentModel(result.Model, result.UpstreamModel), tokens,
+			optionalStringValue(result.ServiceTier), pricingAt,
+			accountStatsLongContextPricingEnabled(accountLongContextGate) && !upstreamLongContextExempt,
+			optionalStringValue(result.ReasoningEffort))
 	}
 
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
@@ -570,7 +545,7 @@ func openAILongContextBillingGate(account *Account) *bool {
 }
 
 // openAISubscriptionLongContextExempt 按实际凭据和最终发送模型判断订阅豁免。
-// GPT-6.1 Sol / Terra 的订阅请求不再收取模型长上下文附加费；API Key 仍使用 API 价卡。
+// 只用于上游账号成本；用户售价遵循分组设置和模型价卡，不继承订阅豁免。
 // 使用发送模型，避免客户别名、渠道计费模型或响应模型计费切换改变上游订阅规则。
 func openAISubscriptionLongContextExempt(account *Account, result *OpenAIForwardResult) bool {
 	if !account.IsOpenAIOAuthLike() || result == nil {

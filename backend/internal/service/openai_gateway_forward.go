@@ -23,6 +23,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	originalRequest := body
 	defer func() {
 		result, returnErr = s.finalizeSmartWSHTTPFailure(c, account, originalRequest, result, returnErr)
+		if result != nil {
+			result.RequestedServiceTier = requestedOpenAIServiceTier(originalRequest)
+		}
 		returnErr = stopSmartWSReplay(c, returnErr)
 		finishSmartWSObservation(c, result, returnErr)
 	}()

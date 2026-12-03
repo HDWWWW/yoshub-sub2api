@@ -137,7 +137,7 @@ export default {
       schedulableEnabled: '调度已开启',
       schedulableDisabled: '调度已关闭',
       failedToToggleSchedulable: '切换调度状态失败',
-      forceFastHint: '开启后，此账号的 OpenAI 请求强制使用 Fast（priority），用户按 Standard 价格扣费。账号设置优先于分组档位，全局 Fast 过滤和拦截规则仍生效。新请求生效，已有 WebSocket 会话需重连。',
+      forceFastHint: '开启后，此账号的 OpenAI 请求强制使用 Fast（priority），账号主动加速不向用户加价。用户主动请求或分组强制 Fast 时按有效档位收费；分组过滤时统一按普通价。全局 Fast 过滤和拦截规则仍生效。新请求生效，已有 WebSocket 会话需重连。',
       failedToToggleForceFast: '切换强制 Fast 失败',
       priorityQuick: {
         raise: '提高优先级（数值 -1）',
