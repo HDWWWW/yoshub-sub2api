@@ -220,6 +220,9 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	if !state.canReserveRefill(provider, quote.Price, now) {
 		return blocked("备用补号已达到本日数量或积分上限")
 	}
+	if err := s.enterRefillEmergency(ctx, state); err != nil {
+		return false, err
+	}
 	grace := c.ImportExpiryGraceMinutes
 	job := AccountRefillJob{ID: uuid.NewString(), Provider: provider, Price: quote.Price, PriceVersion: quote.PriceVersion, FallbackForJobID: sourceJob.ID,
 		MuzeConnectionID: connectionID, MuzeProductID: quote.muzeProductID, MuzeStudio: quote.muzeStudio, ConfigRevision: state.Revision,

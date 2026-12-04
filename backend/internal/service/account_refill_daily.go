@@ -367,6 +367,9 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 		len(supplier558669Slots) > 0 && state.Supplier558669.Usage[day].Points+total558669 > c.limits558669().DailyMaxPoints+1e-8 {
 		return blocked("本日数量或积分预算不足以创建整批任务")
 	}
+	if err := s.enterRefillEmergency(ctx, state); err != nil {
+		return false, err
+	}
 	batchID := uuid.NewString()
 	jobs := make([]AccountRefillJob, 0, len(quotes))
 	grace := c.ImportExpiryGraceMinutes

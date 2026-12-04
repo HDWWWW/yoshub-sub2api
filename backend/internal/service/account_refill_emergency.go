@@ -13,8 +13,9 @@ type RefillEmergencyConfig struct {
 }
 
 type refillEmergencyState struct {
-	Since   time.Time `json:"since"`
-	Members []int64   `json:"members"`
+	Since          time.Time `json:"since"`
+	Members        []int64   `json:"members"`
+	BoostedMembers []int64   `json:"boosted_members"`
 }
 
 // Snapshot every existing OAuth member, including disabled ones. Reactivating
@@ -28,6 +29,10 @@ func (s *AccountRefillService) enterRefillEmergency(ctx context.Context, state *
 	if err != nil {
 		return errors.New("无法读取应急并发的现有账号，下次核对原任务")
 	}
+	jobs, err := s.evaluationJobs(ctx, state)
+	if err != nil {
+		return err
+	}
 	members := make([]int64, 0, len(accounts))
 	for i := range accounts {
 		a := &accounts[i]
@@ -36,9 +41,36 @@ func (s *AccountRefillService) enterRefillEmergency(ctx context.Context, state *
 		}
 	}
 	slices.Sort(members)
-	state.Emergency = &refillEmergencyState{Since: time.Now(), Members: members}
+	now := time.Now()
+	state.Emergency = &refillEmergencyState{Since: now, Members: members}
+	state.Emergency.BoostedMembers = refillEmergencyHealthyMembers(state, accounts, jobs, now)
 	state.EmergencyGeneration++
 	return nil
+}
+
+// Keep the complete pre-refill membership separately from the override targets:
+// a depleted/expiring old account becoming healthy is not a new delivery. Only
+// shrink the targets during a refill, so its trigger accounts stay unmodified.
+func refillEmergencyHealthyMembers(state *accountRefillState, accounts []Account, jobs []AccountRefillJob, now time.Time) []int64 {
+	e := state.Emergency
+	candidates := e.BoostedMembers
+	if candidates == nil {
+		candidates = e.Members // Also upgrades persisted emergencies from older versions.
+	}
+	eligible := make([]int64, 0, len(candidates))
+	evaluation := evaluateAccountRefill(state.Config, accounts, nil, jobs, now)
+	for _, row := range evaluation.Accounts {
+		if row.State != "ready" ||
+			row.MinRemaining5h > 0 && row.Remaining5h != nil && *row.Remaining5h <= row.MinRemaining5h ||
+			row.MinRemaining7d > 0 && row.Remaining7d != nil && *row.Remaining7d <= row.MinRemaining7d {
+			continue
+		}
+		if _, existed := slices.BinarySearch(candidates, row.ID); existed {
+			eligible = append(eligible, row.ID)
+		}
+	}
+	slices.Sort(eligible)
+	return eligible
 }
 
 func (s *AccountRefillService) checkRefillStock(ctx context.Context, state *accountRefillState, err error) error {
@@ -113,6 +145,16 @@ func (s *AccountRefillService) recoverRefillEmergency(ctx context.Context, state
 		state.EmergencyGeneration++
 		return persist()
 	}
+	jobs, err := s.evaluationJobs(ctx, state)
+	if err != nil {
+		return nil // Retry eligibility without blocking an in-flight delivery.
+	}
+	eligible := refillEmergencyHealthyMembers(state, accounts, jobs, time.Now())
+	if e.BoostedMembers == nil || !slices.Equal(e.BoostedMembers, eligible) {
+		e.BoostedMembers = eligible
+		state.EmergencyGeneration++
+		return persist()
+	}
 	return nil
 }
 
@@ -163,7 +205,7 @@ func (s *AccountRefillService) publishRefillEmergency(state *accountRefillState)
 		if next == nil {
 			next = &refillEmergencyLimits{generation: state.EmergencyGeneration}
 			if c := state.Config.EmergencyConcurrency; c != nil && c.Enabled && state.Emergency != nil {
-				next.limit, next.members = c.Limit, slices.Clone(state.Emergency.Members)
+				next.limit, next.members = c.Limit, slices.Clone(state.Emergency.BoostedMembers)
 			}
 		}
 		if !loaded {

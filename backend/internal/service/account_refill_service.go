@@ -547,6 +547,8 @@ func (s *AccountRefillService) evaluate(ctx context.Context, state *accountRefil
 		}
 	}
 	loadInput := make([]AccountWithConcurrency, 0, len(accounts))
+	// Refill demand and its continuous observations always use normal account
+	// capacity. Temporary admission overrides must never hide a refill shortage.
 	for _, a := range accounts {
 		if a.IsOpenAIOAuth() && !a.IsShadow() {
 			loadInput = append(loadInput, AccountWithConcurrency{ID: a.ID, MaxConcurrency: a.Concurrency})
@@ -844,6 +846,11 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 				state.Message = "退出预判尚未连续达标，等待下次检查"
 			}
 			return persist()
+		}
+		// Persist the temporary limits with the reservation, before contacting
+		// the supplier. Queuing and delivery wait time already need the headroom.
+		if err := s.enterRefillEmergency(ctx, &state); err != nil {
+			return err
 		}
 		job := AccountRefillJob{ID: uuid.NewString(), Provider: orderProvider, SupplyFallback: supplyFallback, MuzeConnectionID: connectionID, MuzeProductID: quote.muzeProductID, MuzeStudio: quote.muzeStudio, Status: "submitting", Reason: state.Evaluation.Reason, Plan: plan, Price: quote.Price, PriceVersion: quote.PriceVersion,
 			RotationGeneration: state.RotationGeneration,

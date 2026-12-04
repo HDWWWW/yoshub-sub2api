@@ -132,10 +132,24 @@ func TestRefillEmergencyWorkerKeepsBuyingUntilImport(t *testing.T) {
 	ctx := context.Background()
 	s, store, supplier, accounts := failureRefillHarness(t)
 	a := refillTestAccount(time.Now().Add(10 * time.Minute))
-	accounts.accounts = []Account{a}
+	b := refillTestAccount(time.Now().Add(time.Hour))
+	b.ID, b.Concurrency = 2, 40
+	accounts.accounts = []Account{a, b}
+	slots := NewConcurrencyService(&refillAdmissionTestCache{})
+	s.loads = slots
 	store.mutate(t, func(s *accountRefillState) {
 		s.Config.EmergencyConcurrency = &RefillEmergencyConfig{Enabled: true, Limit: 80}
+		s.Config.MinReady, s.Config.MaxReady = 2, 2
 	})
+	supplier.beforeSubmit = func(AccountRefillJob) {
+		state, err := decodeAccountRefillState(store.raw)
+		require.NoError(t, err)
+		require.NotNil(t, state.Emergency, "activation must be durable before the supplier request")
+		require.Equal(t, []int64{1, 2}, state.Emergency.Members)
+		require.Equal(t, []int64{2}, state.Emergency.BoostedMembers)
+		require.Equal(t, 60, slots.refillLimit(2, 1, 60), "the expiring trigger account keeps its normal limit")
+		require.Equal(t, 80, slots.refillLimit(2, 2, 40))
+	}
 	require.NoError(t, s.run(ctx, false))
 	require.Len(t, supplier.orders, 1)
 	first := supplier.orders[0].ID
@@ -147,7 +161,7 @@ func TestRefillEmergencyWorkerKeepsBuyingUntilImport(t *testing.T) {
 		require.NoError(t, err)
 		return state
 	}
-	require.Nil(t, read().Emergency)
+	require.NotNil(t, read().Emergency, "queuing and lookup timeouts keep the temporary limit active")
 	supplier.statusErr, supplier.states[first] = nil, "failed"
 	refillDue(t, store)
 	require.NoError(t, s.run(ctx, false))
@@ -160,5 +174,7 @@ func TestRefillEmergencyWorkerKeepsBuyingUntilImport(t *testing.T) {
 	refillDue(t, store)
 	require.NoError(t, s.run(ctx, false))
 	require.Nil(t, read().Emergency)
-	require.Len(t, accounts.accounts, 2)
+	require.Len(t, accounts.accounts, 3)
+	require.Equal(t, 60, slots.refillLimit(2, 1, 60))
+	require.Equal(t, 40, slots.refillLimit(2, 2, 40))
 }
