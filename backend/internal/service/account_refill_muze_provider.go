@@ -45,6 +45,8 @@ type muzeCycle struct {
 	PushProvider, PushConfigID                  string
 	AccountID, Subject, Email                   string // Sub2 row ID (if provided) and separate OpenAI account identity.
 	CreatedAt, PushedAt, RefundDueAt            string
+	PushStatus                                  string
+	RechargeComplete, PushLoginFailed           bool
 }
 
 func (c muzeCycle) expiresAt() *int64 {
@@ -66,6 +68,7 @@ type muzeWireOrder struct {
 	ConnectionID, PushProvider, At, CreatedAt, PushedAt, RefundDueAt, AccountEmail string
 	Sub2APIAccountID                                                               json.Number `json:"sub2apiAccountId"`
 	RequestIndex, RequestCount                                                     int
+	RechargeComplete, PushLoginFailed                                              bool
 	OAuth                                                                          *struct {
 		AccountID string `json:"accountId"`
 	} `json:"oauth"`
@@ -82,6 +85,7 @@ func (w muzeWireOrder) cycle() muzeCycle {
 		at = w.CreatedAt
 	}
 	c := muzeCycle{ID: w.ID, RequestID: w.RequestID, Product: w.Product, Status: w.DisplayStage, RefundPhase: w.RefundPhase, Pushed: w.PushStatus == "pushed", PushProvider: w.PushProvider, PushConfigID: w.ConnectionID, AccountID: w.Sub2APIAccountID.String(), Email: w.AccountEmail, CreatedAt: at, PushedAt: w.PushedAt, RefundDueAt: w.RefundDueAt}
+	c.PushStatus, c.RechargeComplete, c.PushLoginFailed = w.PushStatus, w.RechargeComplete, w.PushLoginFailed
 	if w.OAuth != nil {
 		c.Subject = w.OAuth.AccountID
 	}
@@ -96,6 +100,9 @@ type muzeProvider interface {
 }
 type muzeOrderFinder interface {
 	FindOrder(context.Context, string, AccountRefillJob) (*muzeCycle, error)
+}
+type muzeReloginProvider interface {
+	Relogin(context.Context, string, string) error
 }
 type httpMuzeProvider struct {
 	client *http.Client
@@ -353,6 +360,16 @@ func (p *httpMuzeProvider) Cycle(ctx context.Context, token, id string) (*muzeCy
 	}
 	c := out.Order.cycle()
 	return &c, nil
+}
+
+func (p *httpMuzeProvider) Relogin(ctx context.Context, token, id string) error {
+	if !validMuzeIdentifier(id, false) {
+		return errors.New("muze 订单号无效")
+	}
+	// The website submits this action without a body. A successful response only
+	// acknowledges the action; the next order GET must confirm actual delivery.
+	var out json.RawMessage
+	return p.request(ctx, token, http.MethodPost, "/orders/"+url.PathEscape(id)+"/relogin", nil, &out)
 }
 func (p *httpMuzeProvider) FindOrder(ctx context.Context, token string, j AccountRefillJob) (*muzeCycle, error) {
 	var out struct{ Orders []muzeWireOrder }

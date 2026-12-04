@@ -135,14 +135,14 @@ func (s *AccountRefillService) advanceMuzeJob(ctx context.Context, state *accoun
 			}
 			j.SupplierID, j.Status, j.SupplierStatus = order.ID, "processing", "preparing"
 			j.SupplierExpiresAt = order.ExpiresAt
-			j.Error, j.NextAttemptAt = "", nextRefillOrderPoll(nil)
+			j.Error, j.NextAttemptAt = "", nextMuzeOrderPoll(state.Config, nil)
 			state.Muze.CheckedAt = nil // Refresh prepaid quotas on the next worker tick.
 			return persist()
 		}
 	}
 	cycle, err := s.muzeClient().Cycle(ctx, token, j.SupplierID)
 	j.Attempts++
-	j.NextAttemptAt = nextRefillOrderPoll(err)
+	j.NextAttemptAt = nextMuzeOrderPoll(state.Config, err)
 	if err != nil {
 		j.Error = "muze订单查询暂不可用，继续核对原订单"
 		var remote *refillProviderError
@@ -174,6 +174,9 @@ func (s *AccountRefillService) advanceMuzeJob(ctx context.Context, state *accoun
 	if !cycle.Pushed && cycle.ended() {
 		finishRefillDeliveryExpired(j, now)
 		return persist()
+	}
+	if handled, err := s.reloginMuzeFailure(ctx, token, state, j, cycle, persist); handled || err != nil {
+		return err
 	}
 	if !cycle.Pushed || cycle.Status == "purchaseReview" || cycle.Status == "failed" {
 		j.Status, j.Error = "processing", "等待 muze 确认推送，继续核对原订单"

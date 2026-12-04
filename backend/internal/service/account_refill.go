@@ -246,6 +246,9 @@ type AccountRefillJob struct {
 	MuzeProductID          string                      `json:"muze_product_id,omitempty"`
 	MuzeStudio             bool                        `json:"muze_studio,omitempty"`
 	MuzeConnectionID       string                      `json:"muze_connection_id,omitempty"`
+	MuzeReloginAttempts    int                         `json:"muze_relogin_attempts,omitempty"`
+	MuzeReloginLastAt      *time.Time                  `json:"muze_relogin_last_at,omitempty"`
+	MuzeReloginBlocked     bool                        `json:"muze_relogin_blocked,omitempty"`
 	SubmissionStartedAt    *time.Time                  `json:"submission_started_at,omitempty"`
 	TimeoutIgnoredAt       *time.Time                  `json:"timeout_ignored_at,omitempty"`
 	SchedulingReleasedAt   *time.Time                  `json:"scheduling_released_at,omitempty"`
