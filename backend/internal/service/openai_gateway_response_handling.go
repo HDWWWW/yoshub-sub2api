@@ -338,6 +338,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		// Responses error events use top-level code/message/param fields. A nested
 		// Chat Completions error envelope loses the classification in strict clients.
 		payload := `{"type":"error","sequence_number":0,"code":` + strconv.Quote(code) + `,"message":` + strconv.Quote(message) + `,"param":null}`
+		if uncertainDispatch {
+			// SSE headers may already be committed; carry the failure status in the event.
+			payload = strings.TrimSuffix(payload, "}") + `,"status_code":500}`
+		}
 		if err := flushBuffered(); err != nil {
 			clientDisconnected = true
 			closeOpenAIUpstreamOnDisconnect(resp, account)

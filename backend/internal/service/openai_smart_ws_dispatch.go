@@ -424,7 +424,8 @@ func smartWSHasDispatched(c *gin.Context) bool {
 }
 
 const smartWSUncertainCode = "smart_ws_dispatch_uncertain"
-const smartWSUncertainMessage = "Upstream connection ended before a terminal result; the request may have been executed and was not replayed."
+const smartWSUncertainMessage = "upstream error: do request failed"
+const smartWSUncertainDiagnostic = "Upstream connection ended before a terminal result; the request may have been executed and was not replayed."
 
 func smartWSOutcomeUncertain(c *gin.Context) bool {
 	if c == nil {
@@ -479,6 +480,10 @@ func finalizeSmartWSUncertainFailure(c *gin.Context, result *OpenAIForwardResult
 			zap.Float64("read_timeout_seconds", d.readTimeout.Seconds()), zap.Bool("retry_before_output", retry),
 			zap.Int32("dispatch_state", d.state.Load()), zap.Bool("replay_unsafe", d.replayUnsafe.Load()))
 	}
+	if !retry {
+		// Keep the diagnostic cause even when a formatter already sent the public error.
+		setOpsUpstreamError(c, http.StatusInternalServerError, smartWSUncertainDiagnostic, detail)
+	}
 	if SmartWSFailureDelivered(c) {
 		return result, err
 	}
@@ -497,13 +502,12 @@ func finalizeSmartWSUncertainFailure(c *gin.Context, result *OpenAIForwardResult
 		d.state.Store(smartWSHTTPRetryable)
 		return result, failure
 	}
-	payload, _ := json.Marshal(gin.H{"error": gin.H{"type": "upstream_error", "code": smartWSUncertainCode, "message": smartWSUncertainMessage}})
-	setOpsUpstreamError(c, http.StatusBadGateway, smartWSUncertainMessage, detail)
+	payload, _ := json.Marshal(gin.H{"error": gin.H{"type": "upstream_error", "code": smartWSUncertainCode, "message": smartWSUncertainMessage, "status_code": http.StatusInternalServerError}})
 	if !c.Writer.Written() {
-		c.Data(http.StatusBadGateway, "application/json", payload)
+		c.Data(http.StatusInternalServerError, "application/json", payload)
 	} else {
 		if !strings.HasSuffix(strings.TrimRight(c.Request.URL.Path, "/"), "/chat/completions") {
-			payload, _ = json.Marshal(gin.H{"type": "error", "sequence_number": 0, "code": smartWSUncertainCode, "message": smartWSUncertainMessage, "param": nil})
+			payload, _ = json.Marshal(gin.H{"type": "error", "sequence_number": 0, "code": smartWSUncertainCode, "message": smartWSUncertainMessage, "param": nil, "status_code": http.StatusInternalServerError})
 		}
 		if _, writeErr := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); writeErr != nil {
 			if result != nil {
@@ -515,7 +519,7 @@ func finalizeSmartWSUncertainFailure(c *gin.Context, result *OpenAIForwardResult
 	}
 	MarkResponseCommitted(c)
 	c.Set(smartWSFailureDeliveredKey, true)
-	return result, smartWSStopFailure(http.StatusBadGateway, payload, nil)
+	return result, smartWSStopFailure(http.StatusInternalServerError, payload, nil)
 }
 
 // Also applied at the public forward boundary, so stream, timeout, conversion

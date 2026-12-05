@@ -126,7 +126,7 @@ func TestHappyFirstTokenWire(t *testing.T) {
 					}
 					if resp.StatusCode >= 400 {
 						require.True(t, !wantNotice && tc.name != "output_then_400" && code != "")
-						status := map[string]int{"invalid_value": 400, "rate_limit_exceeded": 429, "smart_ws_dispatch_uncertain": 502}[code]
+						status := map[string]int{"invalid_value": 400, "rate_limit_exceeded": 429, "smart_ws_dispatch_uncertain": 500}[code]
 						require.Equal(t, status, resp.StatusCode)
 						require.True(t, gjson.Valid(wire))
 						if chat && !ws && tc.name == "retry_then_400" {
@@ -167,7 +167,8 @@ func TestHappyFirstTokenWire(t *testing.T) {
 						// existing Responses error has top-level code/message, not WS error.*.
 						require.Equal(t, "error", errs[0].Get("type").Str)
 						require.Equal(t, code, errs[0].Get("code").Str)
-						require.Contains(t, errs[0].Get("message").Str, "not replayed")
+						require.Equal(t, "upstream error: do request failed", errs[0].Get("message").Str)
+						require.EqualValues(t, 500, errs[0].Get("status_code").Int())
 						return
 					}
 					errPath := "response.error"
