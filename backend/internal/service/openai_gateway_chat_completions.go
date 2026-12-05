@@ -441,7 +441,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	}()
 
 	if resp.StatusCode >= 300 && (isOpenAIHTTPWSResponse(resp) || smartWSHasDispatched(c)) {
-		payload := s.readUpstreamErrorBody(resp)
+		payload := s.readUpstreamErrorBody(resp, account)
 		return smartWSHTTPFailureResult(resp, payload, responsesBody, originalModel, upstreamModel, chatReq.Stream, startTime), s.writeSmartWSHTTPError(c, account, resp, payload, upstreamModel)
 	}
 	// 8. Handle error response with failover

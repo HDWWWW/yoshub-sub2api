@@ -11,6 +11,8 @@ import (
 // Keep the protocol envelope (including terminal usage) on the client-facing
 // copy. Retry, scheduling and billing still classify the original response.
 func smartWSClientError(c *gin.Context, account *Account, status int, body []byte) (int, []byte) {
+	status = openAIConcurrentRequestStatus(status, body)
+	body = openAIConcurrentRequestClientBody(body)
 	publicStatus, _, custom, rule, matched := applyErrorPassthroughRuleWithRule(c, PlatformOpenAI, status, body, status, "upstream_error", "Upstream request failed")
 	root := gjson.ParseBytes(body)
 	if !root.IsObject() && !matched {

@@ -96,7 +96,7 @@ func (s *ConcurrencyService) SchedulingOptimization(ctx context.Context, groupID
 	if !settings.Enabled {
 		return nil
 	}
-	normal := s.refillLimit(groupID, a.ID, a.Concurrency)
+	normal := s.refillAccountLimit(groupID, a)
 	result := evaluateSchedulingOptimization(settings, a, normal, time.Now())
 	return &result
 }
@@ -108,14 +108,17 @@ func (s *ConcurrencyService) AccountSchedulingConcurrency(ctx context.Context, g
 	if result := s.SchedulingOptimization(ctx, groupID, a); result != nil {
 		return result.EffectiveConcurrency
 	}
-	return s.refillLimit(groupID, a.ID, a.Concurrency)
+	return s.refillAccountLimit(groupID, a)
 }
 
 func (s *ConcurrencyService) AccountSchedulingLoadFactor(ctx context.Context, groupID int64, a *Account) int {
 	if a == nil {
 		return 1
 	}
-	normal := s.refillLimit(groupID, a.ID, a.EffectiveLoadFactor())
+	normal := a.EffectiveLoadFactor()
+	if !accountRiskConcurrencyProtected(a) {
+		normal = s.refillLimit(groupID, a.ID, normal)
+	}
 	if a.LoadFactor != nil && *a.LoadFactor > 0 {
 		normal = *a.LoadFactor
 	}
@@ -132,7 +135,7 @@ func (s *ConcurrencyService) optimizedSlotLimit(ctx context.Context, accountID i
 	groupID := refillSchedulingGroup(ctx)
 	normal := s.refillLimit(groupID, accountID, requested)
 	settings := s.optimizationSettings.schedulingOptimization(ctx)
-	if !settings.Enabled {
+	if !settings.Enabled && s.optimizationAccounts == nil {
 		return normal, nil
 	}
 	if s.optimizationAccounts == nil {
@@ -152,7 +155,7 @@ func (s *ConcurrencyService) optimizedSlotLimit(ctx context.Context, accountID i
 	}
 	// Respect a concurrent 429/admin reduction, including a previously unlimited
 	// caller. Keep an explicit narrower caller cap as well.
-	fresh := s.refillLimit(groupID, accountID, a.Concurrency)
+	fresh := s.refillAccountLimit(groupID, a)
 	if fresh > 0 && (normal <= 0 || fresh < normal) {
 		normal = fresh
 	}

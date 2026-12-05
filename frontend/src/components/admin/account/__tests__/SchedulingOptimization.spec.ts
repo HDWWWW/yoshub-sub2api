@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import SchedulingOptimization from '../SchedulingOptimization.vue'
 import AccountCapacityCell from '@/components/account/AccountCapacityCell.vue'
+import CapacityBadge from '@/components/account/CapacityBadge.vue'
 import type { Account } from '@/types'
 
 const { get, save, auth } = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn(), auth: { isReadOnlyAdmin: false } }))
@@ -125,5 +126,37 @@ it('shows the effective account capacity and restores the base when disabled', a
   await w.setProps({ optimization: undefined })
   expect(w.find('[data-testid="optimized-capacity"]').exists()).toBe(false)
   expect(w.text()).toContain('100')
+  w.unmount()
+})
+
+it('shows emergency capacity without 7D optimization and restores normal capacity after delivery', async () => {
+  const w = mount(AccountCapacityCell, { props: {
+    account: { concurrency: 100, current_concurrency: 110, platform: 'openai', type: 'oauth' } as Account,
+    capacity: { normal_concurrency: 100, effective_concurrency: 120, emergency_groups: [{ group_id: 2, concurrency: 120, effective_concurrency: 120 }] }
+  } })
+  expect(w.getComponent(CapacityBadge).props('max')).toBe(120)
+  expect(w.getComponent(CapacityBadge).props('colorClass')).not.toContain('bg-red')
+  expect(w.get('[data-testid="emergency-capacity"]').text()).toContain('100')
+  expect(w.get('[data-testid="emergency-capacity"]').attributes('title')).toContain('#2: 120')
+  await w.setProps({ capacity: { normal_concurrency: 100, effective_concurrency: 100 } })
+  expect(w.getComponent(CapacityBadge).props('max')).toBe(100)
+  expect(w.getComponent(CapacityBadge).props('colorClass')).toContain('bg-red')
+  expect(w.find('[data-testid="emergency-capacity"]').exists()).toBe(false)
+  w.unmount()
+})
+
+it('displays emergency limits after 7D reduction without adding multiple groups', () => {
+  const w = mount(AccountCapacityCell, { props: {
+    account: { concurrency: 100, current_concurrency: 80, platform: 'openai', type: 'oauth' } as Account,
+    capacity: { normal_concurrency: 70, effective_concurrency: 90, emergency_groups: [
+      { group_id: 2, concurrency: 120, effective_concurrency: 90 },
+      { group_id: 7, concurrency: 110, effective_concurrency: 80 }
+    ] },
+    optimization: { base_concurrency: 120, effective_concurrency: 90, used_percent: 95, reduction: 30, matched_rules: 2 }
+  } })
+  expect(w.getComponent(CapacityBadge).props('max')).toBe(90)
+  expect(w.get('[data-testid="emergency-capacity"]').text()).toContain('70')
+  expect(w.get('[data-testid="emergency-capacity"]').attributes('title')).toContain('#7: 80')
+  expect(w.get('[data-testid="optimized-capacity"]').text()).toContain('120')
   w.unmount()
 })

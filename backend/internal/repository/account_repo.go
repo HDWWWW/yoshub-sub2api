@@ -774,6 +774,7 @@ func lockAndMergeAccountProbeExtra(
 	account.Extra = extra
 	service.MergeLockedAccountExpiry(ctx, account, locked)
 	account.Extra = service.PreserveAccountRefillIdentity(locked.Extra, account.Extra)
+	service.MergeLockedAccountConcurrency(ctx, account, locked)
 	service.MergeLockedOpenAIPrivacy(ctx, account, locked)
 	extra = account.Extra
 	if !service.HasManualSchedulingPriorityWrite(ctx) {
@@ -3295,6 +3296,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	args := make([]any, 0, 8)
 
 	idx := 1
+	concurrencyPlaceholder := ""
 	ollamaProxyIdentityChanged := ""
 	if updates.Name != nil {
 		setClauses = append(setClauses, "name = $"+itoa(idx))
@@ -3315,6 +3317,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 	}
 	if updates.Concurrency != nil {
+		concurrencyPlaceholder = "$" + itoa(idx)
 		setClauses = append(setClauses, "concurrency = $"+itoa(idx))
 		args = append(args, *updates.Concurrency)
 		idx++
@@ -3409,10 +3412,12 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 				" AND COALESCE(btrim("+credentialPlaceholder+"::jsonb ->> 'account_mode') <> 'zen', true) IS NOT TRUE")
 	}
 
-	if updates.Schedulable != nil || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
+	if updates.Schedulable != nil || updates.Concurrency != nil || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
 		extraExpression := "COALESCE(extra, '{}'::jsonb)"
 		if len(updates.Extra) > 0 {
-			payload, err := json.Marshal(updates.Extra)
+			bulkExtra := copyJSONMap(updates.Extra)
+			delete(bulkExtra, service.AccountRiskConcurrencyLimitExtraKey)
+			payload, err := json.Marshal(bulkExtra)
 			if err != nil {
 				return 0, err
 			}
@@ -3494,6 +3499,11 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 		if updates.Schedulable != nil {
 			extraExpression = "(" + extraExpression + ") - 'yoshub_risk_capacity_pause'"
+		}
+		if updates.Concurrency != nil {
+			// Bulk edits explicitly own the cap. Increasing it releases a prior
+			// risk reduction; same/lower values preserve the protected limit.
+			extraExpression = "CASE WHEN " + concurrencyPlaceholder + "<=0 OR " + concurrencyPlaceholder + ">concurrency THEN (" + extraExpression + ")-'yoshub_risk_concurrency_limit' WHEN extra ? 'yoshub_risk_concurrency_limit' THEN (" + extraExpression + ") || jsonb_build_object('yoshub_risk_concurrency_limit'," + concurrencyPlaceholder + "::int) ELSE " + extraExpression + " END"
 		}
 		setClauses = append(setClauses, "extra = "+extraExpression)
 	}

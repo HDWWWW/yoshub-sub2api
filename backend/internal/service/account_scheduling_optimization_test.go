@@ -189,9 +189,14 @@ func TestSchedulingOptimizationSlotGateRechecksLimitsAndKeepsInFlight(t *testing
 	settings.Enabled = false
 	_, err = svc.optimizationSettings.SetSchedulingOptimization(ctx, settings)
 	require.NoError(t, err)
+	// Even with quota optimization disabled the fresh 429/admin cap is required.
+	_, err = svc.AcquireAccountSlot(ctx, a.ID, 100)
+	require.Error(t, err)
+	reader.err = nil
 	disabled, err := svc.AcquireAccountSlot(ctx, a.ID, 100)
 	require.NoError(t, err)
 	require.True(t, disabled.Acquired)
+	require.Equal(t, 80, cache.limits[a.ID])
 	disabled.ReleaseFunc()
 }
 

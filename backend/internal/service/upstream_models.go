@@ -879,7 +879,7 @@ func (s *AccountTestService) readUpstreamModelsResponse(req *http.Request, accou
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	s.observeTest401(req.Context(), account, resp.StatusCode, "同步模型目录")
+	s.observeTest401Response(req.Context(), account, resp, "同步模型目录")
 	bodyLimit := resolveModelsListReadLimit(s.cfg)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, bodyLimit+1))
 	if err != nil {

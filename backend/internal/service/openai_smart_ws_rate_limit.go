@@ -154,6 +154,9 @@ func smartWSIsExplicitTemporaryRejection(payload []byte) bool {
 	if !gjson.ValidBytes(payload) || smartWSResponseID(payload) != "" || smartWSPayloadHasWork(payload) || isOpenAIContentPolicyRejection(payload) {
 		return false
 	}
+	if isOpenAIConcurrentRequestLimit(payload) {
+		return true
+	}
 	// Generic server_error text alone cannot prove a pre-execution rejection.
 	// Require an explicit server status or a provider's capacity code.
 	for _, path := range []string{"error.status_code", "error.status", "response.error.status_code", "response.error.status", "status_code", "status"} {
@@ -174,6 +177,7 @@ func smartWSIsExplicitTemporaryRejection(payload []byte) bool {
 // Call before delivering the error. HTTP and initial native turns hand the
 // rejection to the handler; later native turns retry only on the same socket.
 func (s *OpenAIGatewayService) smartWSRetryableRejection(c *gin.Context, account *Account, status int, headers http.Header, payload []byte, handshake bool, model string) *UpstreamFailoverError {
+	status = openAIConcurrentRequestStatus(status, payload)
 	if c == nil || account == nil || account.Platform != PlatformOpenAI || (status != http.StatusTooManyRequests && (status < 500 || status > 599)) ||
 		SmartWSFailureDelivered(c) || c.Request.Context().Err() != nil {
 		return nil

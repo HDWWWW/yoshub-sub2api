@@ -989,11 +989,12 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		proxyURL = account.Proxy.URL()
 	}
 
+	startRiskProbeAttempt(ctx, upstreamTestModelID, "/v1/responses")
 	resp, err := s.doOpenAIAccountTestUpstream(req, proxyURL, account, true)
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
-	s.observeTest401(ctx, account, resp.StatusCode, "手动测试")
+	s.observeTest401Response(ctx, account, resp, "手动测试")
 	defer func() { _ = resp.Body.Close() }()
 	if risk := riskProbeForContext(ctx); risk != nil {
 		return s.finishRiskProbeResponse(ctx, account.ID, risk, resp, false)
@@ -1021,7 +1022,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 			s.reconcileOpenAI429State(ctx, account, resp.Header, body)
 		}
 		// 401 Unauthorized: 标记账号为永久错误
-		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
+		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil && !s.openaiGatewayService.apiFallbackExempt(ctx, account) {
 			errMsg := fmt.Sprintf("Authentication failed (401): %s", string(body))
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
 		}
@@ -2179,8 +2180,11 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	if effort := firstAccountTestOptions(opts).ReasoningEffort; effort != "" {
 		payload["reasoning_effort"] = effort
 	}
-	if risk := riskProbeForContext(ctx); risk != nil && risk.config.ReasoningEffort != "" {
-		payload["reasoning_effort"] = risk.config.ReasoningEffort
+	if risk := riskProbeForContext(ctx); risk != nil {
+		payload["stream_options"] = map[string]any{"include_usage": true}
+		if risk.config.ReasoningEffort != "" {
+			payload["reasoning_effort"] = risk.config.ReasoningEffort
+		}
 	}
 	payloadBytes, _ := json.Marshal(payload)
 
@@ -2208,11 +2212,12 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 		proxyURL = account.Proxy.URL()
 	}
 
+	startRiskProbeAttempt(ctx, testModelID, "/v1/chat/completions")
 	resp, err := s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) request failed: %s", err.Error()))
 	}
-	s.observeTest401(ctx, account, resp.StatusCode, "手动测试 Chat Completions")
+	s.observeTest401Response(ctx, account, resp, "手动测试 Chat Completions")
 	defer func() { _ = resp.Body.Close() }()
 	if risk := riskProbeForContext(ctx); risk != nil {
 		return s.finishRiskProbeResponse(ctx, account.ID, risk, resp, true)
@@ -2223,7 +2228,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 		if resp.StatusCode == http.StatusTooManyRequests {
 			s.reconcileOpenAI429State(ctx, account, resp.Header, body)
 		}
-		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
+		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil && !s.openaiGatewayService.apiFallbackExempt(ctx, account) {
 			errMsg := fmt.Sprintf("Chat Completions authentication failed (401): %s", string(body))
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
 		}
@@ -2354,7 +2359,7 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 		}
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
-	s.observeTest401(ctx, account, resp.StatusCode, "手动测试 Compact")
+	s.observeTest401Response(ctx, account, resp, "手动测试 Compact")
 	defer func() { _ = resp.Body.Close() }()
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
@@ -2386,7 +2391,7 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
+		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil && !s.openaiGatewayService.apiFallbackExempt(ctx, account) {
 			errMsg := fmt.Sprintf("Authentication failed (401): %s", string(body))
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
 		}
@@ -3147,7 +3152,7 @@ func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.C
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
-	s.observeTest401(ctx, account, resp.StatusCode, "手动测试图片")
+	s.observeTest401Response(ctx, account, resp, "手动测试图片")
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
@@ -3286,7 +3291,7 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Image upstream request failed: %s", err.Error()))
 	}
-	s.observeTest401(ctx, account, resp.StatusCode, "手动测试图片")
+	s.observeTest401Response(ctx, account, resp, "手动测试图片")
 	defer func() {
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()

@@ -115,7 +115,7 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 400 {
-		respBody := s.readUpstreamErrorBody(resp)
+		respBody := s.readUpstreamErrorBody(resp, account)
 		_ = resp.Body.Close()
 		if cancelErr := openAIAccountContextError(ctx, account); cancelErr != nil {
 			return nil, cancelErr

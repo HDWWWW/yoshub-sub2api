@@ -77,29 +77,83 @@ func TestRefillEmergencyExcludesTriggerAccounts(t *testing.T) {
 			if len(want) == 1 {
 				require.Equal(t, 60, slots.refillLimit(2, 1, 60))
 			}
-			// Renewal/reactivation of the excluded old account is not delivery.
+			require.NoError(t, s.recoverRefillEmergency(ctx, &state, persist))
+			require.Equal(t, want, state.Emergency.BoostedMembers, "unhealthy accounts stay excluded")
+			// Renewal/reactivation is not delivery, but restores emergency eligibility.
 			accounts.accounts[1] = refillTestAccount(now.Add(2 * time.Hour))
 			require.NoError(t, s.recoverRefillEmergency(ctx, &state, persist))
 			require.NotNil(t, state.Emergency)
-			require.Equal(t, want, state.Emergency.BoostedMembers)
+			require.Equal(t, []int64{1, 2}, state.Emergency.BoostedMembers)
 			// A previously healthy account approaching depletion loses its boost.
 			accounts.accounts[0].Extra = map[string]any{"codex_7d_used_percent": 99, "codex_7d_reset_at": now.Add(time.Hour).Format(time.RFC3339)}
 			require.NoError(t, s.recoverRefillEmergency(ctx, &state, persist))
 			require.Equal(t, 40, slots.refillLimit(2, 2, 40))
-			accounts.accounts[0].Extra = nil
+			accounts.accounts[1].Schedulable = false
 			require.NoError(t, s.recoverRefillEmergency(ctx, &state, persist))
-			require.Equal(t, 40, slots.refillLimit(2, 2, 40), "do not add excluded accounts back in this cycle")
 			state, err = decodeAccountRefillState(store.raw)
 			require.NoError(t, err)
+			require.NotNil(t, state.Emergency.BoostedMembers, "an empty target list must survive serialization")
+			require.Empty(t, state.Emergency.BoostedMembers)
 			restarted := NewConcurrencyService(&refillAdmissionTestCache{})
 			(&AccountRefillService{loads: restarted}).publishRefillEmergency(&state)
 			require.Equal(t, 40, restarted.refillLimit(2, 2, 40))
-			if len(want) == 1 {
-				require.NotNil(t, state.Emergency.BoostedMembers, "an empty target list must survive serialization")
-				require.Empty(t, state.Emergency.BoostedMembers)
-			}
+			accounts.accounts[1].Schedulable = true
+			accounts.accounts[0].Extra = nil
+			require.NoError(t, s.recoverRefillEmergency(ctx, &state, persist))
+			require.Equal(t, 150, slots.refillLimit(2, 2, 40), "healthy old accounts regain the boost")
+			state, err = decodeAccountRefillState(store.raw)
+			require.NoError(t, err)
+			(&AccountRefillService{loads: restarted}).publishRefillEmergency(&state)
+			require.Equal(t, 150, restarted.refillLimit(2, 2, 40))
 		})
 	}
+}
+
+func TestRefillEmergencyRecoveredAccountKeepsNormalDemand(t *testing.T) {
+	ctx := context.Background()
+	s, store, _, accounts := refillHarness(t)
+	a := refillTestAccount(time.Now().Add(2 * time.Hour))
+	a.Concurrency = 100
+	b := a
+	b.ID = 2
+	until := time.Now().Add(time.Hour)
+	a.TempUnschedulableUntil = &until
+	accounts.accounts = []Account{a, b}
+	cache := &refillAdmissionTestCache{inUse: 110}
+	slots := NewConcurrencyService(cache)
+	s.loads = slots
+	state, err := decodeAccountRefillState(store.raw)
+	require.NoError(t, err)
+	state.Config.EmergencyConcurrency = &RefillEmergencyConfig{Enabled: true, Limit: 120}
+	state.Config.TargetConcurrency = 80
+	persist := func() error {
+		return s.saveRefillRuntime(&state, func(raw string) error { store.raw = raw; return nil })
+	}
+	require.NoError(t, s.enterRefillEmergency(ctx, &state))
+	require.NoError(t, persist())
+	require.Equal(t, []int64{2}, state.Emergency.BoostedMembers)
+	accounts.accounts[0].TempUnschedulableUntil = nil
+	require.NoError(t, s.recoverRefillEmergency(ctx, &state, persist))
+	require.NotNil(t, state.Emergency, "recovering an existing account is not a delivery")
+	require.Equal(t, []int64{1, 2}, state.Emergency.BoostedMembers)
+	groupCtx := WithRefillSchedulingGroup(ctx, &state.Config.GroupID)
+	admission, err := slots.AcquireAccountSlot(groupCtx, 1, 100)
+	require.NoError(t, err)
+	require.True(t, admission.Acquired, "the recovered account admits beyond 100 under the 120 override")
+	admission.ReleaseFunc()
+	for range 2 {
+		require.NoError(t, s.enterRefillEmergency(ctx, &state))
+		require.NoError(t, s.recoverRefillEmergency(ctx, &state, persist))
+	}
+	require.Equal(t, 120, slots.AccountSchedulingConcurrency(ctx, 2, &accounts.accounts[0]), "the override does not accumulate")
+	loads := map[int64]*AccountLoadInfo{1: {CurrentConcurrency: 83}, 2: {CurrentConcurrency: 80}}
+	e := evaluateAccountRefill(state.Config, accounts.accounts, loads, nil, time.Now())
+	require.Equal(t, 200, e.Capacity)
+	require.Equal(t, 200, e.ForecastCapacity)
+	require.Equal(t, 163, e.InUse)
+	require.True(t, refillCapacityHigh(state.Config, e), "81.5%% normal utilization must not become 67.9%% after emergency")
+	require.Positive(t, e.Needed)
+	require.Equal(t, 100, accounts.accounts[0].Concurrency)
 }
 
 func TestRefillEmergencyNormalCapacityStillTriggersMoreOrders(t *testing.T) {

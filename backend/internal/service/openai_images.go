@@ -775,7 +775,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 		return nil, fmt.Errorf("upstream request failed: %s", safeErr)
 	}
 	if resp.StatusCode >= 400 {
-		respBody := s.readUpstreamErrorBody(resp)
+		respBody := s.readUpstreamErrorBody(resp, account)
 		_ = resp.Body.Close()
 		if cancelErr := openAIAccountContextError(ctx, account); cancelErr != nil {
 			return nil, cancelErr

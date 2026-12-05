@@ -1,11 +1,15 @@
 <template>
   <div class="flex flex-col gap-0.5">
     <!-- 并发槽位 -->
-    <CapacityBadge :color-class="concurrencyClass" :current="currentConcurrency" :max="effectiveConcurrency">
+    <CapacityBadge :color-class="concurrencyClass" :current="currentConcurrency" :max="effectiveConcurrency" :tooltip="emergencyTooltip">
       <svg class="h-2.5 w-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
       </svg>
     </CapacityBadge>
+
+    <span v-if="capacity?.emergency_groups?.length" class="text-[10px] text-orange-700 dark:text-orange-400" :title="emergencyTooltip" data-testid="emergency-capacity">
+      {{ t('admin.accounts.schedulingOptimization.emergencyCapacity', { normal: capacity.normal_concurrency }) }}
+    </span>
 
     <span v-if="optimization && optimization.reduction > 0" class="text-[10px] text-amber-700 dark:text-amber-400" :title="t('admin.accounts.schedulingOptimization.capacityHint')" data-testid="optimized-capacity">
       {{ t('admin.accounts.schedulingOptimization.capacity', { percent: optimization.used_percent, reduction: optimization.reduction, base: optimization.base_concurrency }) }}
@@ -44,12 +48,14 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Account } from '@/types'
 import type { AccountSchedulingOptimization } from '@/api/admin/schedulingOptimization'
+import type { AccountSchedulingCapacity } from '@/api/admin/accountScheduling'
 import { supportsAccountQuota } from '@/utils/accountQuota'
 import CapacityBadge from '@/components/account/CapacityBadge.vue'
 import QuotaBadge from '@/components/account/QuotaBadge.vue'
 
 const props = defineProps<{
   account: Account
+  capacity?: AccountSchedulingCapacity
   optimization?: AccountSchedulingOptimization
 }>()
 
@@ -57,7 +63,15 @@ const { t } = useI18n()
 
 // ====== 并发 ======
 const currentConcurrency = computed(() => props.account.current_concurrency || 0)
-const effectiveConcurrency = computed(() => props.optimization?.effective_concurrency ?? props.account.concurrency)
+const effectiveConcurrency = computed(() => props.capacity?.effective_concurrency ?? props.optimization?.effective_concurrency ?? props.account.concurrency)
+const emergencyTooltip = computed(() => {
+  const groups = props.capacity?.emergency_groups
+  if (!groups?.length) return undefined
+  return t('admin.accounts.schedulingOptimization.emergencyCapacityHint', {
+    groups: groups.map(group => `#${group.group_id}: ${group.effective_concurrency}`).join(' / '),
+    base: props.account.concurrency
+  })
+})
 
 const concurrencyClass = computed(() => {
   const current = currentConcurrency.value

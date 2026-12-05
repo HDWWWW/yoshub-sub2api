@@ -922,7 +922,7 @@ func (s *OpenAIGatewayService) handleOpenAIImagesErrorResponse(
 	account *Account,
 	requestedModel ...string,
 ) (*OpenAIForwardResult, error) {
-	body := s.readUpstreamErrorBody(resp)
+	body := s.readUpstreamErrorBody(resp, account)
 
 	upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(body)))
 	upstreamDetail := ""
@@ -2007,7 +2007,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 		return nil, fmt.Errorf("upstream request failed: %s", safeErr)
 	}
 	if resp.StatusCode >= 400 {
-		respBody := s.readUpstreamErrorBody(resp)
+		respBody := s.readUpstreamErrorBody(resp, account)
 		_ = resp.Body.Close()
 		if cancelErr := openAIAccountContextError(ctx, account); cancelErr != nil {
 			return nil, cancelErr
@@ -2142,6 +2142,9 @@ func shouldCoolOpenAIImagesToolForError(upstreamErr *OpenAIImagesUpstreamError) 
 
 func (s *OpenAIGatewayService) coolOpenAIImagesOAuthTool(ctx context.Context, account *Account) {
 	if s == nil || s.accountRepo == nil || account == nil || account.Platform != PlatformOpenAI {
+		return
+	}
+	if s.apiFallbackExempt(ctx, account) {
 		return
 	}
 	stateCtx, cancel := openAIAccountStateContext(ctx)

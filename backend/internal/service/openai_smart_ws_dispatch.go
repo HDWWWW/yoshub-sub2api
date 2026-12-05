@@ -550,6 +550,7 @@ func smartWSUncertainError(err error) error {
 }
 
 func smartWSStopFailure(status int, body []byte, headers http.Header) *UpstreamFailoverError {
+	status = openAIConcurrentRequestStatus(status, body)
 	failure := &UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers, NextAccountAction: NextAccountStop}
 	if hit, code, _ := detectOpenAICyberPolicy(body); hit {
 		failure.Scope = GatewayFailureScopeRequest
@@ -559,6 +560,7 @@ func smartWSStopFailure(status int, body []byte, headers http.Header) *UpstreamF
 }
 
 func (s *OpenAIGatewayService) writeSmartWSHTTPError(c *gin.Context, account *Account, resp *http.Response, payload []byte, upstreamModel ...string) error {
+	resp.StatusCode = openAIConcurrentRequestStatus(resp.StatusCode, payload)
 	if mark := GetOpsCyberPolicy(c); mark != nil && mark.Body != "" {
 		// A later authoritative policy refusal owns the failure, even if the
 		// first envelope looked like rate limiting.

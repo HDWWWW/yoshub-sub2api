@@ -119,6 +119,9 @@ func isOpenAIInstructionsRequiredError(upstreamStatusCode int, upstreamMsg strin
 }
 
 func isOpenAITransientProcessingError(upstreamStatusCode int, upstreamMsg string, upstreamBody []byte) bool {
+	if isOpenAIConcurrentRequestLimit(upstreamBody) {
+		return false // Use ordinary 503 policy, without the capacity-shed retry budget.
+	}
 	if upstreamStatusCode < http.StatusBadRequest {
 		return false
 	}
@@ -190,6 +193,9 @@ func isOpenAICapacityShedMessage(text string) bool {
 }
 
 func isOpenAIRequestScopedCapacityShed(upstreamMsg string, upstreamBody []byte) bool {
+	if isOpenAIConcurrentRequestLimit(upstreamBody) {
+		return false // Use ordinary 503 policy, without the capacity-shed retry budget.
+	}
 	return isOpenAIUpstreamCapacityShedEvent(upstreamBody) ||
 		isOpenAICapacityShedMessage(upstreamMsg) ||
 		(!gjson.ValidBytes(upstreamBody) && isOpenAICapacityShedMessage(string(upstreamBody)))
@@ -310,6 +316,7 @@ func (s *OpenAIGatewayService) shouldFailoverUpstreamError(statusCode int) bool 
 }
 
 func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Account, statusCode int, upstreamMsg string, upstreamBody []byte) bool {
+	statusCode = openAIConcurrentRequestStatus(statusCode, upstreamBody)
 	if isOpenAICyberAccessDenied(statusCode, upstreamBody) {
 		return false
 	}
@@ -393,6 +400,7 @@ func newOpenAIUpstreamFailoverError(
 	upstreamMsg string,
 	retryableOnSameAccount bool,
 ) *UpstreamFailoverError {
+	statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
 	requestScopedCapacity := isOpenAIRequestScopedCapacityShed(upstreamMsg, responseBody)
 	failoverErr := &UpstreamFailoverError{
 		StatusCode:             statusCode,
@@ -453,6 +461,10 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 	shouldDisable bool,
 	retryableOnSameAccount bool,
 ) *UpstreamFailoverError {
+	if effectiveStatus := openAIConcurrentRequestStatus(statusCode, responseBody); effectiveStatus != statusCode {
+		statusCode = effectiveStatus
+		retryableOnSameAccount = !shouldDisable && account != nil && account.IsPoolMode() && account.IsPoolModeRetryableStatus(statusCode)
+	}
 	oauth429Retry := s.shouldRetryOpenAIOAuth429OnSameAccountWithResponse(account, statusCode, shouldDisable, classificationHeaders, responseBody)
 	failoverErr := newOpenAIUpstreamFailoverError(
 		statusCode,
@@ -487,6 +499,9 @@ const (
 // failures only from explicit structured codes. Free-form messages may contain
 // echoed user input, including inside stream terminal error.message fields.
 func isOpenAIUpstreamAccessStateError(_ string, body []byte) bool {
+	if isOpenAIConcurrentRequestLimit(body) {
+		return false
+	}
 	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return false
 	}
@@ -569,7 +584,7 @@ func openAIUpstreamErrorBodyReadLimitForConfig(cfg *config.Config) int64 {
 	return limit
 }
 
-func (s *OpenAIGatewayService) readUpstreamErrorBody(resp *http.Response) []byte {
+func (s *OpenAIGatewayService) readUpstreamErrorBody(resp *http.Response, accounts ...*Account) []byte {
 	if resp == nil || resp.Body == nil {
 		return nil
 	}
@@ -583,6 +598,12 @@ func (s *OpenAIGatewayService) readUpstreamErrorBody(resp *http.Response) []byte
 		// preview limit. Ordinary upstream errors keep their existing bound.
 		tail, _ := io.ReadAll(resp.Body)
 		body = append(body, tail...)
+	}
+	if len(accounts) > 0 && accounts[0] != nil && accounts[0].Platform == PlatformOpenAI {
+		if status := openAIConcurrentRequestStatus(resp.StatusCode, body); status != resp.StatusCode {
+			logger.LegacyPrintf("service.openai_gateway", "OpenAI concurrent request rejection normalized: upstream_status=%d effective_status=%d", resp.StatusCode, status)
+			resp.StatusCode = status
+		}
 	}
 	return body
 }
@@ -602,7 +623,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	requestBody []byte,
 	requestedModel ...string,
 ) (_ *OpenAIForwardResult, resultErr error) {
-	body := s.readUpstreamErrorBody(resp)
+	body := s.readUpstreamErrorBody(resp, account)
 	defer func() {
 		resultErr = wrapOpenAIInvalidEncryptedContentError(resultErr, resp.StatusCode == http.StatusBadRequest && isOpenAIInvalidEncryptedContentResponse(body, extractUpstreamErrorMessage(body)))
 	}()
@@ -879,7 +900,7 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 	writeError compatErrorWriter,
 	requestedModel ...string,
 ) (*OpenAIForwardResult, error) {
-	body := s.readUpstreamErrorBody(resp)
+	body := s.readUpstreamErrorBody(resp, account)
 	body = s.redactAgentIdentitySensitiveBody(context.Background(), account, body)
 	if isOpenAICyberAccessDenied(resp.StatusCode, body) {
 		return nil, writeOpenAICyberAccessDenied(c, account, resp, body, writeError)

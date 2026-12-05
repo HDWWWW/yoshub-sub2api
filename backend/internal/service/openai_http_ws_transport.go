@@ -80,7 +80,7 @@ func (s *OpenAIGatewayService) doOpenAIHTTPOverWS(c *gin.Context, req *http.Requ
 		req = req.WithContext(WithHTTPUpstreamRedirectsDisabled(req.Context()))
 		req.GetBody = nil
 		account.ApplyHeaderOverrides(req.Context(), req.Header)
-		response, err := s.httpUpstream.Do(req, proxyURL, account.ID, s.concurrencyService.refillLimit(getOpenAIGroupIDFromContext(c), account.ID, account.Concurrency))
+		response, err := s.httpUpstream.Do(req, proxyURL, account.ID, s.concurrencyService.refillAccountLimit(getOpenAIGroupIDFromContext(c), account))
 		if err != nil {
 			return response, smartWSUncertainError(err)
 		}
@@ -139,6 +139,9 @@ func (s *OpenAIGatewayService) doOpenAIHTTPOverWS(c *gin.Context, req *http.Requ
 }
 
 func openAIHTTPWSEventErrorStatus(payload []byte) int {
+	if isOpenAIConcurrentRequestLimit(payload) {
+		return http.StatusServiceUnavailable
+	}
 	for _, path := range openAIStreamErrorStatusPaths {
 		if value := gjson.GetBytes(payload, path); value.Type == gjson.Number {
 			if status := int(value.Int()); status >= 400 && status <= 599 {

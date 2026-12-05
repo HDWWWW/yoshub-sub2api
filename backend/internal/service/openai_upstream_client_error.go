@@ -20,6 +20,8 @@ const openAIUpstreamClientErrorFallbackMessage = "Upstream rejected the request"
 // OpenAIUpstreamErrorFields keeps the provider's structured code/type while
 // excluding its surrounding response, headers and account data.
 func OpenAIUpstreamErrorFields(status int, body []byte) (errType, code, message string) {
+	status = openAIConcurrentRequestStatus(status, body)
+	body = openAIConcurrentRequestClientBody(body)
 	errType, code = "upstream_error", "upstream_error"
 	if status == http.StatusTooManyRequests {
 		errType, code = "rate_limit_error", "rate_limit_exceeded"

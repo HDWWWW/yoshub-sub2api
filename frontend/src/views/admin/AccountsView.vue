@@ -318,7 +318,7 @@
             </div>
           </template>
           <template #cell-capacity="{ row }">
-            <AccountCapacityCell :account="row" :optimization="schedulingMetadata[row.id]?.optimization" />
+            <AccountCapacityCell :account="row" :capacity="schedulingMetadata[row.id]?.capacity" :optimization="schedulingMetadata[row.id]?.optimization" />
           </template>
           <template #cell-status="{ row }">
             <div class="flex items-center gap-1.5">
@@ -1332,13 +1332,15 @@ const refreshSchedulingMetadata = async () => {
   if (!ids.length) { schedulingMetadata.value = {}; return }
   schedulingMetadataFailed.value = false
   try {
-    const data = await accountSchedulingAPI.metadata(ids)
+    const groupID = Math.max(0, Number(params.group) || 0)
+    const data = await accountSchedulingAPI.metadata(ids, undefined, groupID)
     if (current === metadataGeneration) schedulingMetadata.value = Object.fromEntries(data.map(item => [item.account_id, item]))
   } catch {
     if (current === metadataGeneration) { schedulingMetadata.value = {}; schedulingMetadataFailed.value = true }
   }
 }
 watch(accounts, () => { void refreshSchedulingMetadata() })
+watch(() => params.group, () => { void refreshSchedulingMetadata() })
 watch(showEdit, (show) => { if (!show) void refreshSchedulingMetadata() })
 
 const resetAutoRefreshCache = () => {
@@ -1655,6 +1657,7 @@ const refreshAccountsIncrementally = async () => {
   syncAccountListDerivedParams()
   autoRefreshFetching.value = true
   const fastRevision = forceFastSaveRevision
+  const previousAccounts = accounts.value
   try {
     const result = await adminAPI.accounts.listWithEtag(
       pagination.page,
@@ -1684,7 +1687,12 @@ const refreshAccountsIncrementally = async () => {
     }
     upstreamBillingNow.value = Date.now()
 
-    await refreshTodayStatsBatch()
+    // Emergency limits can change without changing the account-list ETag.
+    // Changed rows already trigger the accounts watcher above.
+    await Promise.all([
+      refreshTodayStatsBatch(),
+      accounts.value === previousAccounts ? refreshSchedulingMetadata() : Promise.resolve()
+    ])
   } catch (error) {
     console.error('Auto refresh failed:', error)
   } finally {

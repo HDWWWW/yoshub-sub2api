@@ -1182,12 +1182,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 
 		// Handle error response
 		if resp.StatusCode >= 300 && (isOpenAIHTTPWSResponse(resp) || smartWSHasDispatched(c)) {
-			payload := s.readUpstreamErrorBody(resp)
+			payload := s.readUpstreamErrorBody(resp, account)
 			_ = resp.Body.Close()
 			return smartWSHTTPFailureResult(resp, payload, body, originalModel, upstreamModel, reqStream, startTime), s.writeSmartWSHTTPError(c, account, resp, payload, upstreamModel)
 		}
 		if resp.StatusCode >= 400 {
-			respBody := s.readUpstreamErrorBody(resp)
+			respBody := s.readUpstreamErrorBody(resp, account)
 			_ = resp.Body.Close()
 			if err := openAIAccountContextError(ctx, account); err != nil {
 				return nil, err

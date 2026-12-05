@@ -28,7 +28,9 @@ export default {
         loadFailed: 'Could not load scheduling settings. Please retry.',
         saveFailed: 'Save failed. Your input is preserved; please retry.',
         capacity: '7D {percent}% · {reduction} below {base}',
-        capacityHint: 'Account base limit after 7D adjustment. Group emergency concurrency is calculated separately.'
+        capacityHint: 'Current concurrency after 7D adjustment, based on the group emergency limit while active.',
+        emergencyCapacity: 'Emergency · Normal {normal}',
+        emergencyCapacityHint: 'Emergency groups and effective limits: {groups}. Without a group filter, the highest bound-group limit is shown; limits are not added. Refill evaluation still uses the configured concurrency of {base}.'
       },
       astraPriority: { title: '6a priority fill', hint: 'Fill lower-numbered account priorities before using the next tier for 6a requests. Turn off to use normal scheduling. This applies globally within 5 seconds.', loadFailed: 'Failed to load 6a priority settings', saveFailed: 'Save failed; the previous setting is retained' },
       title: 'Account Management',

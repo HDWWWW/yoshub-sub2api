@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 )
@@ -13,9 +14,10 @@ type RefillEmergencyConfig struct {
 }
 
 type refillEmergencyState struct {
-	Since          time.Time `json:"since"`
-	Members        []int64   `json:"members"`
-	BoostedMembers []int64   `json:"boosted_members"`
+	Since             time.Time     `json:"since"`
+	Members           []int64       `json:"members"`
+	BoostedMembers    []int64       `json:"boosted_members"`
+	NormalConcurrency map[int64]int `json:"normal_concurrency,omitempty"`
 }
 
 // Snapshot every existing OAuth member, including disabled ones. Reactivating
@@ -42,25 +44,28 @@ func (s *AccountRefillService) enterRefillEmergency(ctx context.Context, state *
 	}
 	slices.Sort(members)
 	now := time.Now()
-	state.Emergency = &refillEmergencyState{Since: now, Members: members}
+	state.Emergency = &refillEmergencyState{Since: now, Members: members, NormalConcurrency: refillEmergencyNormalConcurrency(accounts)}
 	state.Emergency.BoostedMembers = refillEmergencyHealthyMembers(state, accounts, jobs, now)
 	state.EmergencyGeneration++
 	return nil
 }
 
-// Keep the complete pre-refill membership separately from the override targets:
-// a depleted/expiring old account becoming healthy is not a new delivery. Only
-// shrink the targets during a refill, so its trigger accounts stay unmodified.
+// Reevaluate every pre-refill member on each tick. A recovered old account can
+// regain its override without counting as a new delivery or ending the emergency.
+// Accounts that are still unavailable, depleted or expiring remain excluded.
 func refillEmergencyHealthyMembers(state *accountRefillState, accounts []Account, jobs []AccountRefillJob, now time.Time) []int64 {
 	e := state.Emergency
-	candidates := e.BoostedMembers
-	if candidates == nil {
-		candidates = e.Members // Also upgrades persisted emergencies from older versions.
-	}
+	candidates := e.Members
 	eligible := make([]int64, 0, len(candidates))
+	protected := make(map[int64]bool)
+	for i := range accounts {
+		a := &accounts[i]
+		base, known := e.NormalConcurrency[a.ID]
+		protected[a.ID] = accountRiskConcurrencyProtected(a) || known && concurrencyWasReduced(base, a.Concurrency)
+	}
 	evaluation := evaluateAccountRefill(state.Config, accounts, nil, jobs, now)
 	for _, row := range evaluation.Accounts {
-		if row.State != "ready" ||
+		if row.State != "ready" || protected[row.ID] ||
 			row.MinRemaining5h > 0 && row.Remaining5h != nil && *row.Remaining5h <= row.MinRemaining5h ||
 			row.MinRemaining7d > 0 && row.Remaining7d != nil && *row.Remaining7d <= row.MinRemaining7d {
 			continue
@@ -149,8 +154,12 @@ func (s *AccountRefillService) recoverRefillEmergency(ctx context.Context, state
 	if err != nil {
 		return nil // Retry eligibility without blocking an in-flight delivery.
 	}
+	upgraded := e.NormalConcurrency == nil
+	if upgraded {
+		e.NormalConcurrency = refillEmergencyNormalConcurrency(accounts)
+	}
 	eligible := refillEmergencyHealthyMembers(state, accounts, jobs, time.Now())
-	if e.BoostedMembers == nil || !slices.Equal(e.BoostedMembers, eligible) {
+	if upgraded || e.BoostedMembers == nil || !slices.Equal(e.BoostedMembers, eligible) {
 		e.BoostedMembers = eligible
 		state.EmergencyGeneration++
 		return persist()
@@ -172,6 +181,7 @@ type refillEmergencyLimits struct {
 	generation int64
 	limit      int
 	members    []int64
+	normal     map[int64]int
 }
 
 func (s *AccountRefillService) restoreRefillEmergencies(ctx context.Context) {
@@ -206,6 +216,7 @@ func (s *AccountRefillService) publishRefillEmergency(state *accountRefillState)
 			next = &refillEmergencyLimits{generation: state.EmergencyGeneration}
 			if c := state.Config.EmergencyConcurrency; c != nil && c.Enabled && state.Emergency != nil {
 				next.limit, next.members = c.Limit, slices.Clone(state.Emergency.BoostedMembers)
+				next.normal = maps.Clone(state.Emergency.NormalConcurrency)
 			}
 		}
 		if !loaded {
@@ -219,30 +230,73 @@ func (s *AccountRefillService) publishRefillEmergency(state *accountRefillState)
 }
 
 func (s *ConcurrencyService) refillLimit(group, account int64, normal int) int {
+	if limit, active := s.refillEmergencyLimit(group, account); active {
+		if v, ok := s.refillEmergency.Load(group); ok {
+			if base, known := v.(*refillEmergencyLimits).normal[account]; known && concurrencyWasReduced(base, normal) {
+				return normal
+			}
+		}
+		return limit
+	}
+	return normal
+}
+
+func (s *ConcurrencyService) refillEmergencyLimit(group, account int64) (int, bool) {
 	if s != nil && group > 0 {
 		if v, ok := s.refillEmergency.Load(group); ok {
 			e := v.(*refillEmergencyLimits)
 			if e.limit > 0 {
 				if _, found := slices.BinarySearch(e.members, account); found {
-					return e.limit
+					return e.limit, true
 				}
 			}
 		}
 	}
-	return normal
+	return 0, false
 }
 
 func (s *ConcurrencyService) refillTransportAccount(group int64, a *Account) *Account {
 	if a == nil {
 		return nil
 	}
-	limit := s.refillLimit(group, a.ID, a.Concurrency)
+	limit := s.refillAccountLimit(group, a)
 	if limit == a.Concurrency {
 		return a
 	}
 	copy := *a
 	copy.Concurrency = limit
 	return &copy
+}
+
+func refillEmergencyNormalConcurrency(accounts []Account) map[int64]int {
+	normal := make(map[int64]int, len(accounts))
+	for _, a := range accounts {
+		normal[a.ID] = a.Concurrency
+	}
+	return normal
+}
+
+func concurrencyWasReduced(previous, current int) bool {
+	return current > 0 && (previous <= 0 || current < previous)
+}
+
+// A persisted risk reduction remains authoritative even in a later emergency.
+// Raising the saved limit explicitly releases this protection.
+const AccountRiskConcurrencyLimitExtraKey = "yoshub_risk_concurrency_limit"
+
+func accountRiskConcurrencyProtected(a *Account) bool {
+	if a == nil || a.Concurrency <= 0 {
+		return false
+	}
+	limit, ok := schedulingQuotaNumber(a.Extra[AccountRiskConcurrencyLimitExtraKey])
+	return ok && limit > 0 && float64(a.Concurrency) <= limit
+}
+
+func (s *ConcurrencyService) refillAccountLimit(group int64, a *Account) int {
+	if accountRiskConcurrencyProtected(a) {
+		return a.Concurrency
+	}
+	return s.refillLimit(group, a.ID, a.Concurrency)
 }
 
 type refillGroupKey struct{}

@@ -462,7 +462,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if account.Platform != PlatformGrok || attempt > 0 || resp.StatusCode != http.StatusBadRequest {
 			break
 		}
-		respBody := s.readUpstreamErrorBody(resp)
+		respBody := s.readUpstreamErrorBody(resp, account)
 		if resp.Body != nil {
 			_ = resp.Body.Close()
 		}

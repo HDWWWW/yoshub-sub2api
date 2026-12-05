@@ -28,7 +28,9 @@ export default {
         loadFailed: '读取调度设置失败，请重试。',
         saveFailed: '保存失败，已保留你的输入，请重试。',
         capacity: '7D {percent}% · 原 {base}，已减 {reduction}',
-        capacityHint: '账号基础并发经过 7D 规则调整后的上限；分组的应急并发另行计算。'
+        capacityHint: '当前并发上限经过 7D 规则调整后的结果；应急期间以对应分组的应急上限为基础。',
+        emergencyCapacity: '应急中 · 常规 {normal}',
+        emergencyCapacityHint: '应急分组及实际容量：{groups}。未筛选分组时显示各绑定分组的最高上限，不叠加；补号评估仍按配置并发 {base} 计算。'
       },
       astraPriority: { title: '6a 按优先级填满', hint: '开启后，6a 请求先填满数字较小的账号优先级，再使用下一档。关闭后恢复普通调度。设置对全站生效，最多 5 秒同步。', loadFailed: '读取 6a 优先级设置失败', saveFailed: '保存失败，已保留原设置' },
       title: '账号管理',

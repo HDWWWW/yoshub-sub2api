@@ -384,14 +384,14 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, true)
 		}
 		if resp.StatusCode >= 300 && (isOpenAIHTTPWSResponse(resp) || smartWSHasDispatched(c)) {
-			payload := s.readUpstreamErrorBody(resp)
+			payload := s.readUpstreamErrorBody(resp, account)
 			_ = resp.Body.Close()
 			return smartWSHTTPFailureResult(resp, payload, body, reqModel, upstreamPassthroughModel, reqStream, startTime), s.writeSmartWSHTTPError(c, account, resp, payload, upstreamPassthroughModel)
 		}
 		if resp.StatusCode >= 400 {
 			// Peek only to identify an invalid task. Restore the body so the existing
 			// passthrough error handling sees the same response after recovery fails.
-			probeBody := s.readUpstreamErrorBody(resp)
+			probeBody := s.readUpstreamErrorBody(resp, account)
 			_ = resp.Body.Close()
 			if err := openAIAccountContextError(ctx, account); err != nil {
 				return nil, err
@@ -765,6 +765,7 @@ func stripOpenAILegacyResponsesBeta(headers http.Header) {
 }
 
 func shouldFailoverOpenAIPassthroughResponse(account *Account, statusCode int, responseBody []byte) bool {
+	statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
 	if isOpenAICyberAccessDenied(statusCode, responseBody) {
 		return false
 	}
@@ -1000,6 +1001,10 @@ func writeOpenAIPassthroughStructuredErrorEnvelope(
 	if c == nil {
 		return
 	}
+	if isOpenAIConcurrentRequestLimit(body) {
+		body = openAIConcurrentRequestClientBody(body)
+		upstreamMsg = openAIConcurrentRequestsMessage
+	}
 	errType := openAIPassthroughClientErrorField(account, gjson.GetBytes(body, "error.type"))
 	if errType == "" {
 		errType = fallbackType
@@ -1052,6 +1057,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 	requestBody []byte,
 	responseBody []byte,
 ) error {
+	resp.StatusCode = openAIConcurrentRequestStatus(resp.StatusCode, responseBody)
 	body := s.redactAgentIdentitySensitiveBody(ctx, account, responseBody)
 
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
@@ -1102,6 +1108,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	requestBody []byte,
 	responseBody []byte,
 ) (resultErr error) {
+	resp.StatusCode = openAIConcurrentRequestStatus(resp.StatusCode, responseBody)
 	MarkResponseCommitted(c)
 	body := s.redactAgentIdentitySensitiveBody(ctx, account, responseBody)
 	if isOpenAICyberAccessDenied(resp.StatusCode, body) {
@@ -1553,6 +1560,9 @@ func openAIStreamFailedEventErrorCode(payload []byte) string {
 // 上游在容量紧张时会把请求丢进降载路径：HTTP 200 之后立刻推 event: error
 // （code=server_is_overloaded / slow_down）并以 response.failed 收尾。
 func isOpenAIUpstreamCapacityShedEvent(payload []byte) bool {
+	if isOpenAIConcurrentRequestLimit(payload) {
+		return false
+	}
 	switch openAIStreamFailedEventErrorCode(payload) {
 	case "server_is_overloaded", "slow_down":
 		return true
@@ -1638,6 +1648,9 @@ var openAIStreamErrorStatusPaths = []string{
 }
 
 func openAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
+	if isOpenAIConcurrentRequestLimit(payload) {
+		return http.StatusServiceUnavailable
+	}
 	if isOpenAIInvalidEncryptedContentResponse(payload, message) {
 		return http.StatusBadRequest
 	}
@@ -1680,6 +1693,9 @@ func openAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
 }
 
 func openAIStreamFailureStatus(payload []byte, message string) int {
+	if isOpenAIConcurrentRequestLimit(payload) {
+		return http.StatusServiceUnavailable
+	}
 	if len(bytes.TrimSpace(payload)) == 0 || !gjson.ValidBytes(payload) {
 		return http.StatusBadGateway
 	}
@@ -1700,6 +1716,9 @@ func openAIStreamFailureStatus(payload []byte, message string) int {
 // infer credential health from free-form 403 messages: providers also use
 // permission_error/forbidden/access denied for request-scoped policy failures.
 func openAIStreamCredentialAuthFailure(payload []byte) bool {
+	if isOpenAIConcurrentRequestLimit(payload) {
+		return false
+	}
 	if len(bytes.TrimSpace(payload)) == 0 || !gjson.ValidBytes(payload) {
 		return false
 	}
@@ -1878,7 +1897,7 @@ func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 	// A response.failed event is transported over HTTP 200. Prefer its semantic
 	// rate-limit status over a generic/invalid_request error type so it can enter
 	// the same 429 retry policy as a regular upstream HTTP response.
-	if semanticStatus == http.StatusTooManyRequests {
+	if semanticStatus == http.StatusTooManyRequests || semanticStatus == http.StatusServiceUnavailable {
 		return true
 	}
 	if isOpenAITransientProcessingError(http.StatusBadRequest, message, payload) {
@@ -1929,7 +1948,7 @@ func openAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
 	switch openAIStreamFailedEventSemanticStatus(payload, message) {
 	case http.StatusForbidden:
 		return openAIStream403AccountFailure(payload, message)
-	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
+	case http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusServiceUnavailable, 529:
 		return true
 	}
 	if isOpenAITransientProcessingError(http.StatusBadRequest, message, payload) {

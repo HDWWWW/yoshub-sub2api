@@ -313,6 +313,9 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 	if status == 0 {
 		status = openAIWSErrorHTTPStatusFromRaw(code, errType)
 	}
+	if isOpenAIConcurrentRequestLimit(payload) {
+		status, errType, code = http.StatusServiceUnavailable, "server_error", "upstream_error"
+	}
 	if errType == "" {
 		errType = "upstream_error"
 	}
@@ -327,6 +330,9 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 }
 
 func openAIWSPayloadTransientStatus(payload []byte) int {
+	if isOpenAIConcurrentRequestLimit(payload) {
+		return http.StatusServiceUnavailable
+	}
 	if len(payload) == 0 {
 		return 0
 	}
@@ -869,6 +875,9 @@ func openAIWSErrorHTTPStatusFromRaw(codeRaw, errTypeRaw string) int {
 }
 
 func openAIWSErrorHTTPStatus(message []byte) int {
+	if isOpenAIConcurrentRequestLimit(message) {
+		return http.StatusServiceUnavailable
+	}
 	if len(message) == 0 {
 		return http.StatusBadGateway
 	}
