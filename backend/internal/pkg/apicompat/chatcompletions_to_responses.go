@@ -362,7 +362,17 @@ func parseAssistantContent(raw json.RawMessage) (string, error) {
 func chatToolToResponses(m ChatMessage) ([]ResponsesInputItem, error) {
 	output, err := parseChatContent(m.Content)
 	if err != nil {
-		return nil, err
+		// Some clients wrap one textual tool result in an untyped array.
+		// Only fall back for that exact shape; keep normal parts parsing intact.
+		var values []any
+		if json.Unmarshal(m.Content, &values) != nil || len(values) != 1 {
+			return nil, err
+		}
+		var ok bool
+		output, ok = values[0].(string)
+		if !ok {
+			return nil, err
+		}
 	}
 	if output == "" {
 		output = "(empty)"
