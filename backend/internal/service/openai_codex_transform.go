@@ -161,6 +161,7 @@ var openAIChatGPTInternalUnsupportedFields = []string{
 	"chat_template_kwargs",
 	"user",
 	"metadata",
+	"max_tool_calls",
 	"prompt_cache_retention",
 	"safety_identifier",
 	"stream_options",
