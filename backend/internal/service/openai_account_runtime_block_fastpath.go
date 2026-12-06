@@ -99,6 +99,9 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
 		responseBody = openAIConcurrentRequestClientBody(responseBody)
 	}
+	if isOpenAIDeterministicRequestError(statusCode, responseBody) {
+		return false
+	}
 	if isOpenAIContentPolicyRejection(responseBody) {
 		return false
 	}
