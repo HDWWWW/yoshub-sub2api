@@ -105,6 +105,11 @@ func refillFailuresFor(failures []AccountRefillJob, provider string) []AccountRe
 }
 
 func refillMuzeStalled(state *accountRefillState, j AccountRefillJob, now time.Time) bool {
+	// Rotation timeouts use the shared timeout deadline and the next slot.
+	// Switching to the opposite supplier here would skip repeated supplier steps.
+	if state.Config.RotationEnabled {
+		return false
+	}
 	return j.Provider != refillProvider558669 && j.SchedulingReleasedAt == nil && state.Config.MuzeFallback != nil && refillPrimaryAutomaticJob(state, j) && j.MuzeFallbackJobID == "" &&
 		j.pending() && !j.awaitingStudioReceipt() && j.AccountID == 0 && !j.CreatedAt.IsZero() &&
 		!now.Before(j.CreatedAt.Add(time.Duration(state.Config.MuzeFallback.TimeoutMinutes)*time.Minute))

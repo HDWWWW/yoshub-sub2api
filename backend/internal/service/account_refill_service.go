@@ -894,7 +894,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			}
 		}
 		state.LastSubmitAt = now
-		if replacement < 0 && !timeoutRetry {
+		if replacement < 0 {
 			advanceRefillRotation(&state)
 		}
 		if state.Config.Mode == "interval" && !timeoutRetry {

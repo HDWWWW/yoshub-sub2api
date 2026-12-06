@@ -87,8 +87,9 @@ func (c AccountRefillConfig) needsAutomaticProvider(provider string) bool {
 	return false
 }
 
-// Advance only with a new automatic demand reservation. Both uncertain retries
-// and confirmed-failure replacements retain the original rotation slot.
+// Advance with each new automatic reservation, including timeout purchases.
+// Retries of an existing submission and confirmed-failure replacements keep
+// their original rotation slot.
 func advanceRefillRotation(state *accountRefillState) {
 	if total := refillRotationLength(state.Config); state.Config.RotationEnabled && total > 0 {
 		state.RotationCursor = (max(0, state.RotationCursor) + 1) % total
