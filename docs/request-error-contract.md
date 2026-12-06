@@ -1,6 +1,9 @@
 # Request error contract with the main gateway
 
-Baseline: King production `.4`, commit `203aaf05b59dbec777fec15f387116019cb8d492`.
+Upstream PR baseline: `v0.2.27-yoshub.82`, commit
+`4fae9b9b2` on `yoshub/production`. This ports the request-error changes from
+the separately deployed `0.2.26-yoshub.69-ai2jarvis.5` branch, preserving the
+newer upstream concurrent-request normalization and requested service tiers.
 This patch does not change WS connection timeouts, pool limits or reconnect policy.
 
 Known request-validation failures retain HTTP/semantic status 400 and
